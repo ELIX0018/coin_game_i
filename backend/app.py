@@ -213,6 +213,7 @@ class Game:
                 trap_pos = (new_x, new_y)
                 if trap_pos in self.traps:
                     player['stuck_until'] = time.time() + 5
+                    self.traps.remove(trap_pos)
                 
                 if self.magnet_item and (new_x, new_y) == self.magnet_item:
                     player['has_magnet'] = True
@@ -524,7 +525,18 @@ def handle_restart_game(data):
             'magnet_active_until': 0
         }
     
+    game.game_started = True
+    game.start_time = time.time()
+    
+    for _ in range(3):
+        game.spawn_coin()
+    
     emit('game_restarted', game.get_game_state(), room=room_id)
+    
+    socketio.start_background_task(target=game_timer, room_id=room_id)
+    socketio.start_background_task(target=coin_spawner, room_id=room_id)
+    socketio.start_background_task(target=magnet_spawner, room_id=room_id)
+    socketio.start_background_task(target=magnet_attraction_loop, room_id=room_id)
 
 @socketio.on('get_game_state')
 def handle_get_game_state():
