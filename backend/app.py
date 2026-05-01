@@ -5,14 +5,14 @@ import random
 import time
 import threading
 import uuid
-import eventlet
-
-eventlet.monkey_patch()
+import qrcode
+import io
+import base64
 
 app = Flask(__name__)
 CORS(app)
 app.config['SECRET_KEY'] = 'coin_game_secret_key'
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='eventlet')
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
 
 ROOMS = {}
 ACTIVE_SIDS = {}
@@ -29,8 +29,9 @@ PLAYER_COLORS = [
 ]
 
 class Game:
-    def __init__(self, room_id):
+    def __init__(self, room_id, config=None):
         self.room_id = room_id
+        self.config = config or {}
         self.players = {}
         self.walls = set()
         self.traps = set()
@@ -39,16 +40,18 @@ class Game:
         self.magnet_spawn_count = 0
         self.game_started = False
         self.game_ended = False
-        self.game_duration = 60
+        self.game_duration = self.config.get('game_duration', 60)
         self.start_time = None
-        self.grid_size = 20
+        self.grid_size = self.config.get('grid_size', 20)
+        self.wall_ratio = self.config.get('wall_ratio', 0.2)
+        self.trap_ratio = self.config.get('trap_ratio', 0.05)
         self.color_index = 0
         self.initialize_walls()
         self.initialize_traps()
 
     def initialize_walls(self):
         total_blocks = self.grid_size * self.grid_size
-        wall_count = int(total_blocks * 0.2)
+        wall_count = int(total_blocks * self.wall_ratio)
         
         while len(self.walls) < wall_count:
             x = random.randint(0, self.grid_size - 1)
@@ -58,7 +61,7 @@ class Game:
 
     def initialize_traps(self):
         total_blocks = self.grid_size * self.grid_size
-        trap_count = int(total_blocks * 0.05)
+        trap_count = int(total_blocks * self.trap_ratio)
         
         while len(self.traps) < trap_count:
             x = random.randint(0, self.grid_size - 1)
@@ -256,6 +259,10 @@ class Game:
         self.game_started = False
         self.game_ended = False
         self.start_time = None
+        self.game_duration = self.config.get('game_duration', 60)
+        self.grid_size = self.config.get('grid_size', 20)
+        self.wall_ratio = self.config.get('wall_ratio', 0.2)
+        self.trap_ratio = self.config.get('trap_ratio', 0.05)
         self.color_index = 0
         self.initialize_walls()
         self.initialize_traps()
@@ -287,9 +294,29 @@ class Game:
             'game_started': self.game_started,
             'game_ended': self.game_ended,
             'grid_size': self.grid_size,
+            'wall_ratio': self.wall_ratio,
+            'trap_ratio': self.trap_ratio,
             'start_time': self.start_time,
-            'game_duration': self.game_duration
+            'game_duration': self.game_duration,
+            'config': self.config
         }
+
+def generate_qr_code(room_id):
+    qr = qrcode.QRCode(
+        version=1,
+        error_correction=qrcode.constants.ERROR_CORRECT_L,
+        box_size=10,
+        border=4,
+    )
+    qr.add_data(room_id)
+    qr.make(fit=True)
+    
+    img = qr.make_image(fill_color="black", back_color="white")
+    buffer = io.BytesIO()
+    img.save(buffer, format="PNG")
+    buffer.seek(0)
+    
+    return base64.b64encode(buffer.getvalue()).decode('utf-8')
 
 @socketio.on('create_room')
 def handle_create_room(data):
@@ -297,8 +324,23 @@ def handle_create_room(data):
     while room_id in ROOMS:
         room_id = str(uuid.uuid4())[:6]
     
-    ROOMS[room_id] = Game(room_id)
-    emit('room_created', {'room_id': room_id})
+    config = {
+        'game_mode': data.get('game_mode', 'online'),
+        'grid_size': int(data.get('grid_size', 20)),
+        'wall_ratio': float(data.get('wall_ratio', 0.2)),
+        'trap_ratio': float(data.get('trap_ratio', 0.05)),
+        'game_duration': int(data.get('game_duration', 60))
+    }
+    
+    ROOMS[room_id] = Game(room_id, config)
+    
+    qr_code_base64 = generate_qr_code(room_id)
+    
+    emit('room_created', {
+        'room_id': room_id,
+        'config': config,
+        'qr_code': qr_code_base64
+    })
 
 @socketio.on('join_room')
 def handle_join_room(data):
