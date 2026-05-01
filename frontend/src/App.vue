@@ -1,0 +1,846 @@
+<template>
+  <div class="app">
+    <div v-if="!inRoom" class="lobby">
+      <h1>金币争夺游戏</h1>
+      
+      <div v-if="errorMessage" class="error">{{ errorMessage }}</div>
+      
+      <div class="form-group">
+        <label>玩家名称：</label>
+        <input 
+          v-model="playerName" 
+          type="text" 
+          placeholder="输入你的名字"
+          @keyup.enter="handleCreateRoom"
+        />
+      </div>
+      
+      <div class="actions">
+        <button @click="handleCreateRoom" class="btn btn-primary">
+          创建房间
+        </button>
+        <span class="divider">或</span>
+        <div class="join-room">
+          <input 
+            v-model="roomId" 
+            type="text" 
+            placeholder="输入房间号"
+            maxlength="6"
+          />
+          <button @click="handleJoinRoom" class="btn btn-secondary">
+            加入房间
+          </button>
+        </div>
+      </div>
+      
+      <div class="instructions">
+        <h3>游戏规则：</h3>
+        <ul>
+          <li>20×20 的像素块场地</li>
+          <li>控制你的彩色像素块移动</li>
+          <li>收集金色像素块获得分数</li>
+          <li>灰色方块是墙壁，无法通过</li>
+          <li>60秒后得分最高者获胜</li>
+        </ul>
+      </div>
+    </div>
+    
+    <div v-else class="game-room">
+      <div class="header">
+        <div class="room-info">
+          <span class="label">房间号：</span>
+          <span class="value">{{ currentRoomId }}</span>
+          <button @click="copyRoomId" class="btn btn-small">复制</button>
+        </div>
+        
+        <div class="player-info">
+          <span class="label">你：</span>
+          <span class="player-name" :style="{ color: myColor }">{{ playerName }}</span>
+        </div>
+        
+        <div v-if="gameState.game_started && !gameState.game_ended" class="timer">
+          <span class="label">剩余时间：</span>
+          <span class="value">{{ remainingTime }}秒</span>
+        </div>
+      </div>
+      
+      <div v-if="!gameState.game_started" class="waiting-room">
+        <h2>等待游戏开始...</h2>
+        <div class="players-list">
+          <h3>当前玩家 ({{ Object.keys(gameState.players).length }}/8)：</h3>
+          <div class="player-item" v-for="(player, sid) in gameState.players" :key="sid">
+            <div class="player-color" :style="{ backgroundColor: player.color }"></div>
+            <span class="player-name">{{ player.name }}</span>
+          </div>
+        </div>
+        <button @click="handleStartGame" class="btn btn-primary btn-large">
+          开始游戏
+        </button>
+      </div>
+      
+      <div v-else-if="gameState.game_ended" class="game-over">
+        <h2>游戏结束！</h2>
+        <div class="results">
+          <h3>最终得分：</h3>
+          <div class="result-item" v-for="(player, index) in sortedPlayers" :key="index">
+            <span class="rank">#{{ index + 1 }}</span>
+            <div class="player-color" :style="{ backgroundColor: player.color }"></div>
+            <span class="player-name">{{ player.name }}</span>
+            <span class="score">{{ player.score }} 分</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button @click="handleLeaveRoom" class="btn btn-secondary">
+            离开房间
+          </button>
+        </div>
+      </div>
+      
+      <div v-else class="game-playing">
+        <div class="game-container">
+          <div class="scoreboard">
+            <h3>分数榜</h3>
+            <div class="score-item" v-for="(player, sid) in gameState.players" :key="sid">
+              <div class="player-color" :style="{ backgroundColor: player.color }"></div>
+              <span class="player-name">{{ player.name }}</span>
+              <span class="score">{{ player.score }}</span>
+            </div>
+          </div>
+          
+          <div class="game-board">
+            <template v-for="y in 20" :key="'row-' + y">
+              <div 
+                class="cell"
+                v-for="x in 20" 
+                :key="'cell-' + y + '-' + x"
+                :style="getCellStyle(x - 1, y - 1)"
+              >
+                <div v-if="isCoin(x - 1, y - 1)" class="coin"></div>
+              </div>
+            </template>
+          </div>
+          
+          <div class="controls">
+            <h3>操作说明</h3>
+            <div class="key-binds">
+              <div class="key-row">
+                <div class="key">W</div>
+              </div>
+              <div class="key-row">
+                <div class="key">A</div>
+                <div class="key">S</div>
+                <div class="key">D</div>
+              </div>
+              <p class="hint">或使用方向键</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { io } from 'socket.io-client'
+
+const socket = ref(null)
+const playerName = ref('')
+const roomId = ref('')
+const currentRoomId = ref('')
+const inRoom = ref(false)
+const errorMessage = ref('')
+const myColor = ref('#FF6B6B')
+const mySid = ref(null)
+const remainingTime = ref(60)
+const timerInterval = ref(null)
+
+const gameState = reactive({
+  players: {},
+  walls: [],
+  coins: [],
+  game_started: false,
+  game_ended: false,
+  grid_size: 20,
+  start_time: null,
+  game_duration: 60
+})
+
+const sortedPlayers = computed(() => {
+  return Object.values(gameState.players)
+    .map(p => ({ ...p }))
+    .sort((a, b) => b.score - a.score)
+})
+
+const setupSocket = () => {
+  socket.value = io('http://localhost:5000', {
+    transports: ['websocket', 'polling']
+  })
+  
+  socket.value.on('connect', () => {
+    console.log('Connected to server')
+  })
+  
+  socket.value.on('disconnect', () => {
+    console.log('Disconnected from server')
+  })
+  
+  socket.value.on('room_created', (data) => {
+    currentRoomId.value = data.room_id
+    roomId.value = data.room_id
+    joinCurrentRoom()
+  })
+  
+  socket.value.on('joined_room', (data) => {
+    currentRoomId.value = data.room_id
+    inRoom.value = true
+    errorMessage.value = ''
+    
+    if (data.player) {
+      myColor.value = data.player.color
+    }
+    
+    updateGameState(data.game_state)
+  })
+  
+  socket.value.on('player_joined', (data) => {
+    gameState.players[data.player_sid] = data.player
+  })
+  
+  socket.value.on('player_left', (data) => {
+    delete gameState.players[data.player_sid]
+  })
+  
+  socket.value.on('game_started', (data) => {
+    updateGameState(data)
+    startTimer()
+  })
+  
+  socket.value.on('game_state_update', (data) => {
+    console.log('Received game_state_update, game_ended:', data.game_ended)
+    if (gameState.game_ended && !data.game_ended) {
+      console.log('Ignoring game_state_update because game already ended')
+      return
+    }
+    updateGameState(data)
+  })
+  
+  socket.value.on('game_ended', (data) => {
+    console.log('Received game_ended event:', data)
+    updateGameState(data)
+    stopTimer()
+    console.log('Game ended, game_ended flag:', gameState.game_ended)
+    console.log('Players:', gameState.players)
+  })
+  
+  socket.value.on('left_room', () => {
+    resetGame()
+  })
+  
+  socket.value.on('error', (data) => {
+    errorMessage.value = data.message
+  })
+}
+
+const updateGameState = (state) => {
+  console.log('Updating game state:', state)
+  gameState.players = { ...state.players }
+  gameState.walls = [...state.walls]
+  gameState.coins = [...state.coins]
+  gameState.game_started = state.game_started
+  gameState.game_ended = state.game_ended
+  gameState.grid_size = state.grid_size
+  gameState.start_time = state.start_time
+  gameState.game_duration = state.game_duration
+  console.log('Game state updated, game_ended:', gameState.game_ended)
+}
+
+const startTimer = () => {
+  console.log('Starting timer, start_time:', gameState.start_time)
+  stopTimer()
+  
+  if (!gameState.start_time) {
+    console.warn('start_time is null, using current time as fallback')
+    gameState.start_time = Date.now() / 1000
+  }
+  
+  timerInterval.value = setInterval(() => {
+    const currentTime = Date.now() / 1000
+    const elapsed = Math.floor(currentTime - (gameState.start_time || currentTime))
+    remainingTime.value = Math.max(0, gameState.game_duration - elapsed)
+    
+    if (remainingTime.value <= 0) {
+      console.log('Timer reached 0, stopping timer')
+      stopTimer()
+    }
+  }, 1000)
+}
+
+const stopTimer = () => {
+  if (timerInterval.value) {
+    clearInterval(timerInterval.value)
+    timerInterval.value = null
+  }
+}
+
+const resetGame = () => {
+  inRoom.value = false
+  currentRoomId.value = ''
+  roomId.value = ''
+  errorMessage.value = ''
+  remainingTime.value = 60
+  stopTimer()
+  
+  gameState.players = {}
+  gameState.walls = []
+  gameState.coins = []
+  gameState.game_started = false
+  gameState.game_ended = false
+}
+
+const handleCreateRoom = () => {
+  if (!playerName.value.trim()) {
+    errorMessage.value = '请输入玩家名称'
+    return
+  }
+  socket.value.emit('create_room', {})
+}
+
+const joinCurrentRoom = () => {
+  if (!playerName.value.trim()) {
+    errorMessage.value = '请输入玩家名称'
+    return
+  }
+  socket.value.emit('join_room', {
+    room_id: currentRoomId.value,
+    name: playerName.value.trim()
+  })
+}
+
+const handleJoinRoom = () => {
+  if (!playerName.value.trim()) {
+    errorMessage.value = '请输入玩家名称'
+    return
+  }
+  if (!roomId.value.trim()) {
+    errorMessage.value = '请输入房间号'
+    return
+  }
+  socket.value.emit('join_room', {
+    room_id: roomId.value.trim(),
+    name: playerName.value.trim()
+  })
+}
+
+const handleStartGame = () => {
+  if (Object.keys(gameState.players).length < 1) {
+    errorMessage.value = '需要至少1个玩家'
+    return
+  }
+  socket.value.emit('start_game', {
+    room_id: currentRoomId.value
+  })
+}
+
+const handleLeaveRoom = () => {
+  socket.value.emit('leave_room')
+}
+
+const copyRoomId = () => {
+  navigator.clipboard.writeText(currentRoomId.value)
+  alert('房间号已复制')
+}
+
+const isWall = (x, y) => {
+  return gameState.walls.some(w => w[0] === x && w[1] === y)
+}
+
+const isCoin = (x, y) => {
+  return gameState.coins.some(c => c[0] === x && c[1] === y)
+}
+
+const getCellColor = (x, y) => {
+  for (const [sid, player] of Object.entries(gameState.players)) {
+    if (player.x === x && player.y === y) {
+      return player.color
+    }
+  }
+  
+  if (isWall(x, y)) {
+    return '#666666'
+  }
+  
+  return '#FFFFFF'
+}
+
+const getCellStyle = (x, y) => {
+  const color = getCellColor(x, y)
+  return {
+    backgroundColor: color,
+    width: '24px',
+    height: '24px',
+    borderRadius: '6px',
+    border: '1px solid #ddd',
+    boxSizing: 'border-box',
+    position: 'relative'
+  }
+}
+
+const handleKeyDown = (e) => {
+  if (!inRoom.value || !gameState.game_started || gameState.game_ended) {
+    return
+  }
+  
+  let direction = null
+  
+  switch(e.key.toLowerCase()) {
+    case 'arrowup':
+    case 'w':
+      direction = 'up'
+      e.preventDefault()
+      break
+    case 'arrowdown':
+    case 's':
+      direction = 'down'
+      e.preventDefault()
+      break
+    case 'arrowleft':
+    case 'a':
+      direction = 'left'
+      e.preventDefault()
+      break
+    case 'arrowright':
+    case 'd':
+      direction = 'right'
+      e.preventDefault()
+      break
+  }
+  
+  if (direction) {
+    socket.value.emit('move', { direction })
+  }
+}
+
+onMounted(() => {
+  setupSocket()
+  window.addEventListener('keydown', handleKeyDown)
+})
+
+onUnmounted(() => {
+  stopTimer()
+  window.removeEventListener('keydown', handleKeyDown)
+  if (socket.value) {
+    socket.value.disconnect()
+  }
+})
+</script>
+
+<style>
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  min-height: 100vh;
+}
+
+.app {
+  min-height: 100vh;
+  padding: 20px;
+}
+
+.lobby {
+  max-width: 500px;
+  margin: 0 auto;
+  background: white;
+  padding: 40px;
+  border-radius: 16px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+}
+
+.lobby h1 {
+  text-align: center;
+  color: #333;
+  margin-bottom: 30px;
+  font-size: 2.5em;
+}
+
+.error {
+  background: #ffebee;
+  color: #c62828;
+  padding: 12px;
+  border-radius: 8px;
+  margin-bottom: 20px;
+  text-align: center;
+}
+
+.form-group {
+  margin-bottom: 20px;
+}
+
+.form-group label {
+  display: block;
+  margin-bottom: 8px;
+  color: #555;
+  font-weight: 500;
+}
+
+.form-group input {
+  width: 100%;
+  padding: 12px;
+  border: 2px solid #ddd;
+  border-radius: 8px;
+  font-size: 16px;
+  transition: border-color 0.3s;
+}
+
+.form-group input:focus {
+  outline: none;
+  border-color: #667eea;
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  align-items: center;
+}
+
+.btn {
+  padding: 12px 24px;
+  border: none;
+  border-radius: 8px;
+  font-size: 16px;
+  cursor: pointer;
+  transition: all 0.3s;
+  font-weight: 500;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+}
+
+.btn-primary:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+}
+
+.btn-secondary {
+  background: #f0f0f0;
+  color: #333;
+}
+
+.btn-secondary:hover {
+  background: #e0e0e0;
+}
+
+.btn-small {
+  padding: 6px 12px;
+  font-size: 14px;
+}
+
+.btn-large {
+  padding: 16px 40px;
+  font-size: 18px;
+}
+
+.divider {
+  color: #999;
+  font-size: 14px;
+}
+
+.join-room {
+  display: flex;
+  gap: 10px;
+}
+
+.join-room input {
+  width: 150px;
+  padding: 10px;
+  border: 2px solid #ddd;
+  border-radius: 8px;
+  font-size: 16px;
+  text-align: center;
+}
+
+.join-room input:focus {
+  outline: none;
+  border-color: #764ba2;
+}
+
+.instructions {
+  margin-top: 40px;
+  padding: 20px;
+  background: #f8f9fa;
+  border-radius: 12px;
+}
+
+.instructions h3 {
+  color: #333;
+  margin-bottom: 15px;
+}
+
+.instructions ul {
+  list-style: none;
+}
+
+.instructions li {
+  padding: 8px 0;
+  color: #555;
+  border-bottom: 1px solid #eee;
+}
+
+.instructions li:last-child {
+  border-bottom: none;
+}
+
+.game-room {
+  max-width: 900px;
+  margin: 0 auto;
+  background: white;
+  padding: 20px;
+  border-radius: 16px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 15px 20px;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  border-radius: 12px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.header .label {
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 14px;
+}
+
+.header .value {
+  color: white;
+  font-weight: bold;
+  font-size: 18px;
+}
+
+.header .player-name {
+  font-weight: bold;
+  font-size: 18px;
+}
+
+.timer .value {
+  color: #FFD700;
+  font-size: 24px;
+}
+
+.waiting-room, .game-over {
+  text-align: center;
+  padding: 20px;
+}
+
+.waiting-room h2, .game-over h2 {
+  color: #333;
+  margin-bottom: 30px;
+  font-size: 2em;
+}
+
+.players-list {
+  margin-bottom: 30px;
+}
+
+.players-list h3 {
+  color: #555;
+  margin-bottom: 15px;
+}
+
+.player-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 20px;
+  background: #f8f9fa;
+  border-radius: 8px;
+  margin: 8px auto;
+  max-width: 250px;
+}
+
+.player-color {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid #ddd;
+}
+
+.player-name {
+  font-weight: 500;
+  color: #333;
+}
+
+.results {
+  margin-bottom: 30px;
+}
+
+.results h3 {
+  color: #555;
+  margin-bottom: 20px;
+}
+
+.result-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 15px;
+  padding: 15px 25px;
+  background: #f8f9fa;
+  border-radius: 8px;
+  margin: 10px auto;
+  max-width: 350px;
+}
+
+.result-item .rank {
+  font-size: 24px;
+  font-weight: bold;
+  color: #667eea;
+  width: 50px;
+}
+
+.result-item .score {
+  font-size: 20px;
+  font-weight: bold;
+  color: #764ba2;
+  margin-left: auto;
+}
+
+.game-playing {
+  display: flex;
+  justify-content: center;
+}
+
+.game-container {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.scoreboard {
+  background: #f8f9fa;
+  padding: 20px;
+  border-radius: 12px;
+  min-width: 180px;
+}
+
+.scoreboard h3 {
+  color: #333;
+  margin-bottom: 15px;
+  text-align: center;
+}
+
+.score-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: white;
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
+
+.score-item .score {
+  margin-left: auto;
+  font-weight: bold;
+  color: #667eea;
+  font-size: 18px;
+}
+
+.game-board {
+  display: grid;
+  grid-template-columns: repeat(20, 24px);
+  grid-template-rows: repeat(20, 24px);
+  gap: 1px;
+  background: #ddd;
+  padding: 4px;
+  border-radius: 8px;
+}
+
+.cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.1s;
+}
+
+.coin {
+  width: 16px;
+  height: 16px;
+  background: linear-gradient(135deg, #FFD700 0%, #FFA500 100%);
+  border-radius: 50%;
+  box-shadow: 0 2px 4px rgba(255, 215, 0, 0.5);
+  animation: pulse 1s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 2px 4px rgba(255, 215, 0, 0.5);
+  }
+  50% {
+    transform: scale(1.1);
+    box-shadow: 0 4px 8px rgba(255, 215, 0, 0.7);
+  }
+}
+
+.controls {
+  background: #f8f9fa;
+  padding: 20px;
+  border-radius: 12px;
+  min-width: 180px;
+}
+
+.controls h3 {
+  color: #333;
+  margin-bottom: 15px;
+  text-align: center;
+}
+
+.key-binds {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.key-row {
+  display: flex;
+  gap: 5px;
+}
+
+.key {
+  width: 40px;
+  height: 40px;
+  background: white;
+  border: 2px solid #ddd;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: bold;
+  color: #555;
+}
+
+.hint {
+  margin-top: 15px;
+  color: #999;
+  font-size: 14px;
+}
+</style>
