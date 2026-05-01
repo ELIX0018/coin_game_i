@@ -15,6 +15,88 @@
         />
       </div>
       
+      <div class="toggle-options">
+        <button 
+          @click="showCreateOptions = !showCreateOptions" 
+          class="btn btn-toggle"
+        >
+          {{ showCreateOptions ? '收起高级选项 ▲' : '展开高级选项 ▼' }}
+        </button>
+      </div>
+      
+      <div v-if="showCreateOptions" class="advanced-options">
+        <div class="form-group">
+          <label>游戏模式：</label>
+          <div class="radio-group">
+            <label class="radio-label">
+              <input 
+                type="radio" 
+                v-model="gameMode" 
+                value="online"
+              />
+              在线对战
+            </label>
+            <label class="radio-label">
+              <input 
+                type="radio" 
+                v-model="gameMode" 
+                value="local"
+              />
+              本地双人
+            </label>
+          </div>
+        </div>
+        
+        <div v-if="gameMode === 'local'" class="form-group">
+          <label>玩家2名称：</label>
+          <input 
+            v-model="player2Name" 
+            type="text" 
+            placeholder="输入玩家2的名字"
+          />
+        </div>
+        
+        <div class="form-group">
+          <label>场地大小：</label>
+          <select v-model="gridSize" class="select-input">
+            <option :value="15">15×15 (小型)</option>
+            <option :value="20">20×20 (标准)</option>
+            <option :value="25">25×25 (大型)</option>
+            <option :value="30">30×30 (超大)</option>
+          </select>
+        </div>
+        
+        <div class="form-group">
+          <label>墙壁数量：</label>
+          <select v-model="wallRatio" class="select-input">
+            <option :value="0.1">少 (10%)</option>
+            <option :value="0.2">中 (20%)</option>
+            <option :value="0.3">多 (30%)</option>
+            <option :value="0.4">很多 (40%)</option>
+          </select>
+        </div>
+        
+        <div class="form-group">
+          <label>陷阱数量：</label>
+          <select v-model="trapRatio" class="select-input">
+            <option :value="0">无</option>
+            <option :value="0.03">少 (3%)</option>
+            <option :value="0.05">中 (5%)</option>
+            <option :value="0.08">多 (8%)</option>
+          </select>
+        </div>
+        
+        <div class="form-group">
+          <label>游戏时长：</label>
+          <select v-model="gameDuration" class="select-input">
+            <option :value="30">30秒</option>
+            <option :value="60">60秒</option>
+            <option :value="90">90秒</option>
+            <option :value="120">120秒</option>
+          </select>
+        </div>
+      </div>
+      
       <div class="actions">
         <button @click="handleCreateRoom" class="btn btn-primary">
           创建房间
@@ -68,6 +150,15 @@
       
       <div v-if="!gameState.game_started" class="waiting-room">
         <h2>等待游戏开始...</h2>
+        
+        <div v-if="qrCodeData" class="qr-section">
+          <h3>扫描二维码加入房间</h3>
+          <div class="qr-container">
+            <img :src="'data:image/png;base64,' + qrCodeData" alt="房间二维码" class="qr-image" />
+          </div>
+          <p class="qr-hint">房间号：{{ currentRoomId }}</p>
+        </div>
+        
         <div class="players-list">
           <h3>当前玩家 ({{ Object.keys(gameState.players).length }}/8)：</h3>
           <div class="player-item" v-for="(player, sid) in gameState.players" :key="sid">
@@ -115,11 +206,11 @@
             </div>
           </div>
           
-          <div class="game-board">
-            <template v-for="y in 20" :key="'row-' + y">
+          <div class="game-board" :style="getBoardStyle()">
+            <template v-for="y in gameState.grid_size" :key="'row-' + y">
               <div 
                 class="cell"
-                v-for="x in 20" 
+                v-for="x in gameState.grid_size" 
                 :key="'cell-' + y + '-' + x"
                 :style="getCellStyle(x - 1, y - 1)"
               >
@@ -133,17 +224,51 @@
           
           <div class="controls">
             <h3>操作说明</h3>
-            <div class="key-binds">
-              <div class="key-row">
-                <div class="key">W</div>
+            
+            <div v-if="gameState.config.game_mode === 'local'" class="local-controls">
+              <div class="player-controls">
+                <h4>玩家1 ({{ playerName }})</h4>
+                <div class="key-binds">
+                  <div class="key-row">
+                    <div class="key">W</div>
+                  </div>
+                  <div class="key-row">
+                    <div class="key">A</div>
+                    <div class="key">S</div>
+                    <div class="key">D</div>
+                  </div>
+                </div>
               </div>
-              <div class="key-row">
-                <div class="key">A</div>
-                <div class="key">S</div>
-                <div class="key">D</div>
+              
+              <div class="player-controls">
+                <h4>玩家2 ({{ player2Name }})</h4>
+                <div class="key-binds">
+                  <div class="key-row">
+                    <div class="key">↑</div>
+                  </div>
+                  <div class="key-row">
+                    <div class="key">←</div>
+                    <div class="key">↓</div>
+                    <div class="key">→</div>
+                  </div>
+                </div>
               </div>
-              <p class="hint">或使用方向键</p>
             </div>
+            
+            <div v-else class="online-controls">
+              <div class="key-binds">
+                <div class="key-row">
+                  <div class="key">W</div>
+                </div>
+                <div class="key-row">
+                  <div class="key">A</div>
+                  <div class="key">S</div>
+                  <div class="key">D</div>
+                </div>
+                <p class="hint">或使用方向键</p>
+              </div>
+            </div>
+            
             <div class="magnet-control">
               <div class="key-row">
                 <div class="key space-key">空格</div>
@@ -170,15 +295,27 @@ import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { io } from 'socket.io-client'
 
 const socket = ref(null)
+const socket2 = ref(null)
 const playerName = ref('')
+const player2Name = ref('玩家2')
 const roomId = ref('')
 const currentRoomId = ref('')
 const inRoom = ref(false)
 const errorMessage = ref('')
 const myColor = ref('#FF6B6B')
+const myColor2 = ref('#4ECDC4')
 const mySid = ref(null)
+const mySid2 = ref(null)
 const remainingTime = ref(60)
 const timerInterval = ref(null)
+const qrCodeData = ref('')
+const showCreateOptions = ref(false)
+
+const gameMode = ref('online')
+const gridSize = ref(20)
+const wallRatio = ref(0.2)
+const trapRatio = ref(0.05)
+const gameDuration = ref(60)
 
 const gameState = reactive({
   players: {},
@@ -190,8 +327,11 @@ const gameState = reactive({
   game_started: false,
   game_ended: false,
   grid_size: 20,
+  wall_ratio: 0.2,
+  trap_ratio: 0.05,
   start_time: null,
-  game_duration: 60
+  game_duration: 60,
+  config: {}
 })
 
 const sortedPlayers = computed(() => {
@@ -207,81 +347,123 @@ const myPlayerInfo = computed(() => {
   return gameState.players[mySid.value]
 })
 
-const setupSocket = () => {
-  socket.value = io('http://localhost:5000', {
+const setupSocket = (isSecondPlayer = false) => {
+  const sock = io('http://localhost:5000', {
     transports: ['websocket', 'polling']
   })
   
-  socket.value.on('connect', () => {
-    console.log('Connected to server')
+  sock.on('connect', () => {
+    console.log(`Connected to server ${isSecondPlayer ? '(Player 2)' : '(Player 1)'}`)
   })
   
-  socket.value.on('disconnect', () => {
-    console.log('Disconnected from server')
+  sock.on('disconnect', () => {
+    console.log(`Disconnected from server ${isSecondPlayer ? '(Player 2)' : '(Player 1)'}`)
   })
   
-  socket.value.on('room_created', (data) => {
-    currentRoomId.value = data.room_id
-    roomId.value = data.room_id
-    joinCurrentRoom()
-  })
+  if (!isSecondPlayer) {
+    sock.on('room_created', (data) => {
+      currentRoomId.value = data.room_id
+      roomId.value = data.room_id
+      if (data.qr_code) {
+        qrCodeData.value = data.qr_code
+      }
+      if (data.config) {
+        gameMode.value = data.config.game_mode || 'online'
+        gridSize.value = data.config.grid_size || 20
+        wallRatio.value = data.config.wall_ratio || 0.2
+        trapRatio.value = data.config.trap_ratio || 0.05
+        gameDuration.value = data.config.game_duration || 60
+      }
+      joinCurrentRoom()
+    })
+  }
   
-  socket.value.on('joined_room', (data) => {
-    currentRoomId.value = data.room_id
-    inRoom.value = true
-    errorMessage.value = ''
-    mySid.value = socket.value.id
-    
-    if (data.player) {
-      myColor.value = data.player.color
+  sock.on('joined_room', (data) => {
+    if (!isSecondPlayer) {
+      currentRoomId.value = data.room_id
+      inRoom.value = true
+      errorMessage.value = ''
+      mySid.value = sock.id
+      
+      if (data.player) {
+        myColor.value = data.player.color
+      }
+      
+      updateGameState(data.game_state)
+      
+      if (gameMode.value === 'local') {
+        setTimeout(() => {
+          socket2.value.emit('join_room', {
+            room_id: currentRoomId.value,
+            name: player2Name.value.trim()
+          })
+        }, 500)
+      }
+    } else {
+      mySid2.value = sock.id
+      if (data.player) {
+        myColor2.value = data.player.color
+      }
     }
-    
-    updateGameState(data.game_state)
   })
   
-  socket.value.on('player_joined', (data) => {
+  sock.on('player_joined', (data) => {
     gameState.players[data.player_sid] = data.player
   })
   
-  socket.value.on('player_left', (data) => {
+  sock.on('player_left', (data) => {
     delete gameState.players[data.player_sid]
   })
   
-  socket.value.on('game_started', (data) => {
-    updateGameState(data)
-    startTimer()
-  })
-  
-  socket.value.on('game_state_update', (data) => {
-    console.log('Received game_state_update, game_ended:', data.game_ended)
-    if (gameState.game_ended && !data.game_ended) {
-      console.log('Ignoring game_state_update because game already ended')
-      return
+  sock.on('game_started', (data) => {
+    if (!isSecondPlayer) {
+      updateGameState(data)
+      startTimer()
     }
-    updateGameState(data)
   })
   
-  socket.value.on('game_ended', (data) => {
-    console.log('Received game_ended event:', data)
-    updateGameState(data)
-    stopTimer()
-    console.log('Game ended, game_ended flag:', gameState.game_ended)
-    console.log('Players:', gameState.players)
+  sock.on('game_state_update', (data) => {
+    if (!isSecondPlayer) {
+      console.log('Received game_state_update, game_ended:', data.game_ended)
+      if (gameState.game_ended && !data.game_ended) {
+        console.log('Ignoring game_state_update because game already ended')
+        return
+      }
+      updateGameState(data)
+    }
   })
   
-  socket.value.on('game_restarted', (data) => {
-    console.log('Received game_restarted event:', data)
-    updateGameState(data)
-    startTimer()
+  sock.on('game_ended', (data) => {
+    if (!isSecondPlayer) {
+      console.log('Received game_ended event:', data)
+      updateGameState(data)
+      stopTimer()
+      console.log('Game ended, game_ended flag:', gameState.game_ended)
+      console.log('Players:', gameState.players)
+    }
   })
   
-  socket.value.on('left_room', () => {
-    resetGame()
+  sock.on('game_restarted', (data) => {
+    if (!isSecondPlayer) {
+      console.log('Received game_restarted event:', data)
+      updateGameState(data)
+      startTimer()
+    }
   })
   
-  socket.value.on('error', (data) => {
-    errorMessage.value = data.message
+  sock.on('left_room', () => {
+    if (!isSecondPlayer) {
+      resetGame()
+    }
   })
+  
+  sock.on('error', (data) => {
+    if (!isSecondPlayer) {
+      errorMessage.value = data.message
+    }
+  })
+  
+  return sock
 }
 
 const updateGameState = (state) => {
@@ -295,8 +477,11 @@ const updateGameState = (state) => {
   gameState.game_started = state.game_started
   gameState.game_ended = state.game_ended
   gameState.grid_size = state.grid_size
+  gameState.wall_ratio = state.wall_ratio || 0.2
+  gameState.trap_ratio = state.trap_ratio || 0.05
   gameState.start_time = state.start_time
   gameState.game_duration = state.game_duration
+  gameState.config = state.config || {}
   console.log('Game state updated, game_ended:', gameState.game_ended)
 }
 
@@ -335,7 +520,16 @@ const resetGame = () => {
   errorMessage.value = ''
   remainingTime.value = 60
   mySid.value = null
+  mySid2.value = null
+  qrCodeData.value = ''
+  showCreateOptions.value = false
   stopTimer()
+  
+  gameMode.value = 'online'
+  gridSize.value = 20
+  wallRatio.value = 0.2
+  trapRatio.value = 0.05
+  gameDuration.value = 60
   
   gameState.players = {}
   gameState.walls = []
@@ -345,6 +539,11 @@ const resetGame = () => {
   gameState.magnet_spawn_count = 0
   gameState.game_started = false
   gameState.game_ended = false
+  gameState.grid_size = 20
+  gameState.wall_ratio = 0.2
+  gameState.trap_ratio = 0.05
+  gameState.game_duration = 60
+  gameState.config = {}
 }
 
 const handleCreateRoom = () => {
@@ -352,7 +551,19 @@ const handleCreateRoom = () => {
     errorMessage.value = '请输入玩家名称'
     return
   }
-  socket.value.emit('create_room', {})
+  
+  if (gameMode.value === 'local' && !player2Name.value.trim()) {
+    errorMessage.value = '本地模式需要输入玩家2名称'
+    return
+  }
+  
+  socket.value.emit('create_room', {
+    game_mode: gameMode.value,
+    grid_size: gridSize.value,
+    wall_ratio: wallRatio.value,
+    trap_ratio: trapRatio.value,
+    game_duration: gameDuration.value
+  })
 }
 
 const joinCurrentRoom = () => {
@@ -462,12 +673,30 @@ const getCellColor = (x, y) => {
   return '#FFFFFF'
 }
 
+const getCellSize = () => {
+  const size = gameState.grid_size
+  if (size <= 15) return 28
+  if (size <= 20) return 24
+  if (size <= 25) return 20
+  return 16
+}
+
+const getBoardStyle = () => {
+  const cellSize = getCellSize()
+  const size = gameState.grid_size
+  return {
+    gridTemplateColumns: `repeat(${size}, ${cellSize}px)`,
+    gridTemplateRows: `repeat(${size}, ${cellSize}px)`
+  }
+}
+
 const getCellStyle = (x, y) => {
   const color = getCellColor(x, y)
+  const cellSize = getCellSize()
   return {
     backgroundColor: color,
-    width: '24px',
-    height: '24px',
+    width: `${cellSize}px`,
+    height: `${cellSize}px`,
     borderRadius: '6px',
     border: '1px solid #ddd',
     boxSizing: 'border-box',
@@ -486,38 +715,91 @@ const handleKeyDown = (e) => {
     return
   }
   
-  let direction = null
+  const isLocalMode = gameState.config.game_mode === 'local'
   
-  switch(e.key.toLowerCase()) {
-    case 'arrowup':
-    case 'w':
-      direction = 'up'
-      e.preventDefault()
-      break
-    case 'arrowdown':
-    case 's':
-      direction = 'down'
-      e.preventDefault()
-      break
-    case 'arrowleft':
-    case 'a':
-      direction = 'left'
-      e.preventDefault()
-      break
-    case 'arrowright':
-    case 'd':
-      direction = 'right'
-      e.preventDefault()
-      break
-  }
-  
-  if (direction) {
-    socket.value.emit('move', { direction })
+  if (isLocalMode) {
+    const key = e.key.toLowerCase()
+    
+    if (['w', 'a', 's', 'd'].includes(key)) {
+      let direction = null
+      switch(key) {
+        case 'w':
+          direction = 'up'
+          break
+        case 's':
+          direction = 'down'
+          break
+        case 'a':
+          direction = 'left'
+          break
+        case 'd':
+          direction = 'right'
+          break
+      }
+      if (direction) {
+        e.preventDefault()
+        socket.value.emit('move', { direction })
+      }
+    }
+    
+    if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+      if (socket2.value) {
+        let direction = null
+        switch(key) {
+          case 'arrowup':
+            direction = 'up'
+            break
+          case 'arrowdown':
+            direction = 'down'
+            break
+          case 'arrowleft':
+            direction = 'left'
+            break
+          case 'arrowright':
+            direction = 'right'
+            break
+        }
+        if (direction) {
+          e.preventDefault()
+          socket2.value.emit('move', { direction })
+        }
+      }
+    }
+  } else {
+    let direction = null
+    
+    switch(e.key.toLowerCase()) {
+      case 'arrowup':
+      case 'w':
+        direction = 'up'
+        e.preventDefault()
+        break
+      case 'arrowdown':
+      case 's':
+        direction = 'down'
+        e.preventDefault()
+        break
+      case 'arrowleft':
+      case 'a':
+        direction = 'left'
+        e.preventDefault()
+        break
+      case 'arrowright':
+      case 'd':
+        direction = 'right'
+        e.preventDefault()
+        break
+    }
+    
+    if (direction) {
+      socket.value.emit('move', { direction })
+    }
   }
 }
 
 onMounted(() => {
-  setupSocket()
+  socket.value = setupSocket(false)
+  socket2.value = setupSocket(true)
   window.addEventListener('keydown', handleKeyDown)
 })
 
@@ -526,6 +808,9 @@ onUnmounted(() => {
   window.removeEventListener('keydown', handleKeyDown)
   if (socket.value) {
     socket.value.disconnect()
+  }
+  if (socket2.value) {
+    socket2.value.disconnect()
   }
 })
 </script>
@@ -873,8 +1158,6 @@ body {
 
 .game-board {
   display: grid;
-  grid-template-columns: repeat(20, 24px);
-  grid-template-rows: repeat(20, 24px);
   gap: 1px;
   background: #ddd;
   padding: 4px;
@@ -1025,5 +1308,118 @@ body {
   color: #dc3545;
   font-weight: bold;
   animation: blink 0.5s infinite;
+}
+
+.toggle-options {
+  margin-bottom: 15px;
+  text-align: center;
+}
+
+.btn-toggle {
+  background: transparent;
+  border: none;
+  color: #667eea;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  transition: background 0.3s;
+}
+
+.btn-toggle:hover {
+  background: #f0f0f0;
+}
+
+.advanced-options {
+  background: #f8f9fa;
+  padding: 20px;
+  border-radius: 12px;
+  margin-bottom: 20px;
+}
+
+.radio-group {
+  display: flex;
+  gap: 20px;
+  margin-top: 8px;
+}
+
+.radio-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  color: #555;
+}
+
+.radio-label input[type="radio"] {
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+}
+
+.select-input {
+  width: 100%;
+  padding: 12px;
+  border: 2px solid #ddd;
+  border-radius: 8px;
+  font-size: 16px;
+  background: white;
+  cursor: pointer;
+  transition: border-color 0.3s;
+}
+
+.select-input:focus {
+  outline: none;
+  border-color: #667eea;
+}
+
+.qr-section {
+  margin-bottom: 30px;
+  padding: 20px;
+  background: #f8f9fa;
+  border-radius: 12px;
+}
+
+.qr-section h3 {
+  color: #555;
+  margin-bottom: 15px;
+}
+
+.qr-container {
+  display: inline-block;
+  padding: 15px;
+  background: white;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.qr-image {
+  width: 150px;
+  height: 150px;
+  display: block;
+}
+
+.qr-hint {
+  margin-top: 10px;
+  color: #777;
+  font-size: 14px;
+}
+
+.local-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.player-controls {
+  padding: 10px;
+  background: white;
+  border-radius: 8px;
+}
+
+.player-controls h4 {
+  color: #555;
+  margin-bottom: 10px;
+  font-size: 14px;
 }
 </style>
