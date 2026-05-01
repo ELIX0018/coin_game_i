@@ -49,15 +49,59 @@ class Game:
         self.initialize_walls()
         self.initialize_traps()
 
+    def has_path(self):
+        start = (0, 0)
+        end = (self.grid_size - 1, self.grid_size - 1)
+        
+        if start in self.walls or end in self.walls:
+            return False
+        
+        visited = set()
+        queue = [start]
+        visited.add(start)
+        
+        directions = [(0, 1), (0, -1), (1, 0), (-1, 0)]
+        
+        while queue:
+            x, y = queue.pop(0)
+            
+            if (x, y) == end:
+                return True
+            
+            for dx, dy in directions:
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < self.grid_size and 0 <= ny < self.grid_size:
+                    if (nx, ny) not in visited and (nx, ny) not in self.walls:
+                        visited.add((nx, ny))
+                        queue.append((nx, ny))
+        
+        return False
+
     def initialize_walls(self):
         total_blocks = self.grid_size * self.grid_size
         wall_count = int(total_blocks * self.wall_ratio)
         
-        while len(self.walls) < wall_count:
-            x = random.randint(0, self.grid_size - 1)
-            y = random.randint(0, self.grid_size - 1)
-            if (x, y) != (0, 0) and (x, y) != (self.grid_size - 1, self.grid_size - 1):
-                self.walls.add((x, y))
+        attempts = 0
+        max_attempts = 100
+        
+        while attempts < max_attempts:
+            self.walls = set()
+            temp_walls = set()
+            
+            while len(temp_walls) < wall_count:
+                x = random.randint(0, self.grid_size - 1)
+                y = random.randint(0, self.grid_size - 1)
+                if (x, y) != (0, 0) and (x, y) != (self.grid_size - 1, self.grid_size - 1):
+                    temp_walls.add((x, y))
+            
+            self.walls = temp_walls
+            
+            if self.has_path():
+                return
+            
+            attempts += 1
+        
+        self.walls = set()
 
     def initialize_traps(self):
         total_blocks = self.grid_size * self.grid_size
@@ -129,11 +173,28 @@ class Game:
             (0, 0)
         ]
         
+        occupied_positions = set()
+        for player in self.players.values():
+            occupied_positions.add((player['x'], player['y']))
+        
         player_x, player_y = 0, 0
+        found = False
         for pos in start_positions:
-            if pos not in self.walls:
+            if pos not in self.walls and pos not in occupied_positions:
                 player_x, player_y = pos
+                found = True
                 break
+        
+        if not found:
+            for x in range(self.grid_size):
+                for y in range(self.grid_size):
+                    pos = (x, y)
+                    if pos not in self.walls and pos not in occupied_positions:
+                        player_x, player_y = pos
+                        found = True
+                        break
+                if found:
+                    break
         
         self.players[sid] = {
             'name': name,
