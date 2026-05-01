@@ -33,7 +33,10 @@ class Game:
         self.room_id = room_id
         self.players = {}
         self.walls = set()
+        self.traps = set()
         self.coins = set()
+        self.magnet_item = None
+        self.magnet_spawn_count = 0
         self.game_started = False
         self.game_ended = False
         self.game_duration = 60
@@ -41,6 +44,7 @@ class Game:
         self.grid_size = 20
         self.color_index = 0
         self.initialize_walls()
+        self.initialize_traps()
 
     def initialize_walls(self):
         total_blocks = self.grid_size * self.grid_size
@@ -52,6 +56,17 @@ class Game:
             if (x, y) != (0, 0) and (x, y) != (self.grid_size - 1, self.grid_size - 1):
                 self.walls.add((x, y))
 
+    def initialize_traps(self):
+        total_blocks = self.grid_size * self.grid_size
+        trap_count = int(total_blocks * 0.05)
+        
+        while len(self.traps) < trap_count:
+            x = random.randint(0, self.grid_size - 1)
+            y = random.randint(0, self.grid_size - 1)
+            pos = (x, y)
+            if pos not in self.walls and pos != (0, 0) and pos != (self.grid_size - 1, self.grid_size - 1):
+                self.traps.add(pos)
+
     def spawn_coin(self):
         if len(self.coins) >= 5:
             return
@@ -61,10 +76,32 @@ class Game:
             x = random.randint(0, self.grid_size - 1)
             y = random.randint(0, self.grid_size - 1)
             pos = (x, y)
-            if pos not in self.walls and pos not in self.coins:
+            if pos not in self.walls and pos not in self.coins and pos not in self.traps:
                 player_positions = [(p['x'], p['y']) for p in self.players.values()]
                 if pos not in player_positions:
+                    if self.magnet_item and pos == self.magnet_item:
+                        attempts += 1
+                        continue
                     self.coins.add(pos)
+                    return
+            attempts += 1
+
+    def spawn_magnet(self):
+        if self.magnet_spawn_count >= 2:
+            return
+        if self.magnet_item is not None:
+            return
+        
+        attempts = 0
+        while attempts < 100:
+            x = random.randint(0, self.grid_size - 1)
+            y = random.randint(0, self.grid_size - 1)
+            pos = (x, y)
+            if pos not in self.walls and pos not in self.coins and pos not in self.traps:
+                player_positions = [(p['x'], p['y']) for p in self.players.values()]
+                if pos not in player_positions:
+                    self.magnet_item = pos
+                    self.magnet_spawn_count += 1
                     return
             attempts += 1
 
@@ -100,7 +137,10 @@ class Game:
             'color': color,
             'x': player_x,
             'y': player_y,
-            'score': 0
+            'score': 0,
+            'stuck_until': 0,
+            'has_magnet': False,
+            'magnet_active_until': 0
         }
         
         return self.players[sid]
@@ -109,11 +149,43 @@ class Game:
         if sid in self.players:
             del self.players[sid]
 
+    def is_player_stuck(self, sid):
+        if sid not in self.players:
+            return False
+        player = self.players[sid]
+        return time.time() < player.get('stuck_until', 0)
+
+    def is_magnet_active(self, sid):
+        if sid not in self.players:
+            return False
+        player = self.players[sid]
+        return time.time() < player.get('magnet_active_until', 0)
+
+    def attract_coins(self, sid):
+        if sid not in self.players:
+            return
+        
+        player = self.players[sid]
+        px, py = player['x'], player['y']
+        
+        coins_to_remove = []
+        for coin_pos in list(self.coins):
+            cx, cy = coin_pos
+            if abs(cx - px) <= 1 and abs(cy - py) <= 1:
+                coins_to_remove.append(coin_pos)
+        
+        for coin_pos in coins_to_remove:
+            self.coins.remove(coin_pos)
+            player['score'] += 1
+
     def move_player(self, sid, direction):
         if not self.game_started or self.game_ended:
             return False
         
         if sid not in self.players:
+            return False
+        
+        if self.is_player_stuck(sid):
             return False
         
         player = self.players[sid]
@@ -138,14 +210,79 @@ class Game:
                     self.coins.remove(coin_pos)
                     player['score'] += 1
                 
+                trap_pos = (new_x, new_y)
+                if trap_pos in self.traps:
+                    player['stuck_until'] = time.time() + 5
+                
+                if self.magnet_item and (new_x, new_y) == self.magnet_item:
+                    player['has_magnet'] = True
+                    self.magnet_item = None
+                
+                if self.is_magnet_active(sid):
+                    self.attract_coins(sid)
+                
                 return True
         return False
 
+    def use_magnet(self, sid):
+        if not self.game_started or self.game_ended:
+            return False
+        
+        if sid not in self.players:
+            return False
+        
+        player = self.players[sid]
+        if not player.get('has_magnet', False):
+            return False
+        
+        if self.is_magnet_active(sid):
+            return False
+        
+        player['has_magnet'] = False
+        player['magnet_active_until'] = time.time() + 10
+        
+        self.attract_coins(sid)
+        
+        return True
+
+    def reset_for_new_game(self):
+        self.players = {}
+        self.walls = set()
+        self.traps = set()
+        self.coins = set()
+        self.magnet_item = None
+        self.magnet_spawn_count = 0
+        self.game_started = False
+        self.game_ended = False
+        self.start_time = None
+        self.color_index = 0
+        self.initialize_walls()
+        self.initialize_traps()
+
     def get_game_state(self):
+        current_time = time.time()
+        players_state = {}
+        for sid, player in self.players.items():
+            players_state[sid] = {
+                'name': player['name'],
+                'color': player['color'],
+                'x': player['x'],
+                'y': player['y'],
+                'score': player['score'],
+                'is_stuck': current_time < player.get('stuck_until', 0),
+                'stuck_remaining': max(0, player.get('stuck_until', 0) - current_time),
+                'has_magnet': player.get('has_magnet', False),
+                'magnet_active': current_time < player.get('magnet_active_until', 0),
+                'magnet_remaining': max(0, player.get('magnet_active_until', 0) - current_time)
+            }
+        
         return {
-            'players': self.players,
+            'players': players_state,
             'walls': list(self.walls),
+            'traps': list(self.traps),
             'coins': list(self.coins),
+            'magnet_item': self.magnet_item,
+            'magnet_spawn_count': self.magnet_spawn_count,
             'game_started': self.game_started,
             'game_ended': self.game_ended,
             'grid_size': self.grid_size,
@@ -173,7 +310,7 @@ def handle_join_room(data):
     
     game = ROOMS[room_id]
     
-    if game.game_started:
+    if game.game_started and not game.game_ended:
         emit('error', {'message': 'Game already started'})
         return
     
@@ -228,6 +365,8 @@ def handle_start_game(data):
     
     socketio.start_background_task(target=game_timer, room_id=room_id)
     socketio.start_background_task(target=coin_spawner, room_id=room_id)
+    socketio.start_background_task(target=magnet_spawner, room_id=room_id)
+    socketio.start_background_task(target=magnet_attraction_loop, room_id=room_id)
 
 def game_timer(room_id):
     if room_id not in ROOMS:
@@ -259,6 +398,51 @@ def coin_spawner(room_id):
             game.spawn_coin()
             socketio.emit('game_state_update', game.get_game_state(), room=room_id)
 
+def magnet_spawner(room_id):
+    if room_id not in ROOMS:
+        return
+    
+    game = ROOMS[room_id]
+    
+    spawn_times = []
+    while len(spawn_times) < 2:
+        spawn_time = random.randint(10, 50)
+        if spawn_time not in spawn_times:
+            spawn_times.append(spawn_time)
+    
+    spawn_times.sort()
+    
+    for spawn_time in spawn_times:
+        if room_id not in ROOMS or not game.game_started or game.game_ended:
+            return
+        
+        elapsed = int(time.time() - game.start_time)
+        wait_time = max(0, spawn_time - elapsed)
+        
+        time.sleep(wait_time)
+        
+        if room_id in ROOMS and game.game_started and not game.game_ended:
+            game.spawn_magnet()
+            socketio.emit('game_state_update', game.get_game_state(), room=room_id)
+
+def magnet_attraction_loop(room_id):
+    if room_id not in ROOMS:
+        return
+    
+    game = ROOMS[room_id]
+    
+    while game.game_started and not game.game_ended and room_id in ROOMS:
+        time.sleep(0.5)
+        if room_id in ROOMS and game.game_started and not game.game_ended:
+            need_update = False
+            for sid in list(game.players.keys()):
+                if game.is_magnet_active(sid):
+                    game.attract_coins(sid)
+                    need_update = True
+            
+            if need_update:
+                socketio.emit('game_state_update', game.get_game_state(), room=room_id)
+
 @socketio.on('move')
 def handle_move(data):
     direction = data.get('direction')
@@ -271,6 +455,76 @@ def handle_move(data):
     
     if game.move_player(request.sid, direction):
         emit('game_state_update', game.get_game_state(), room=room_id)
+
+@socketio.on('use_magnet')
+def handle_use_magnet():
+    room_id = ACTIVE_SIDS.get(request.sid)
+    
+    if not room_id or room_id not in ROOMS:
+        return
+    
+    game = ROOMS[room_id]
+    
+    if game.use_magnet(request.sid):
+        emit('game_state_update', game.get_game_state(), room=room_id)
+
+@socketio.on('restart_game')
+def handle_restart_game(data):
+    room_id = data.get('room_id')
+    
+    if room_id not in ROOMS:
+        emit('error', {'message': 'Room not found'})
+        return
+    
+    game = ROOMS[room_id]
+    
+    if not game.game_ended:
+        emit('error', {'message': 'Game not ended yet'})
+        return
+    
+    players_backup = {}
+    for sid, player in game.players.items():
+        players_backup[sid] = {
+            'name': player['name'],
+            'color': player['color'],
+            'sid': sid
+        }
+    
+    game.reset_for_new_game()
+    
+    for sid, player_info in players_backup.items():
+        color = player_info['color']
+        name = player_info['name']
+        
+        start_positions = [
+            (1, 1),
+            (game.grid_size - 2, 1),
+            (1, game.grid_size - 2),
+            (game.grid_size - 2, game.grid_size - 2),
+            (0, game.grid_size - 1),
+            (game.grid_size - 1, 0),
+            (game.grid_size - 1, game.grid_size - 1),
+            (0, 0)
+        ]
+        
+        player_x, player_y = 0, 0
+        for pos in start_positions:
+            if pos not in game.walls:
+                player_x, player_y = pos
+                break
+        
+        game.players[sid] = {
+            'name': name,
+            'color': color,
+            'x': player_x,
+            'y': player_y,
+            'score': 0,
+            'stuck_until': 0,
+            'has_magnet': False,
+            'magnet_active_until': 0
+        }
+    
+    emit('game_restarted', game.get_game_state(), room=room_id)
 
 @socketio.on('get_game_state')
 def handle_get_game_state():
@@ -300,7 +554,7 @@ def handle_disconnect():
                 'player': leaving_player
             }, room=room_id)
         
-        if len(game.players) == 0:
+        if len(game.players) == 0 and not game.game_ended:
             del ROOMS[room_id]
 
 @socketio.on('leave_room')
@@ -322,7 +576,7 @@ def handle_leave_room():
         
         emit('left_room')
         
-        if len(game.players) == 0:
+        if len(game.players) == 0 and not game.game_ended:
             del ROOMS[room_id]
 
 @app.route('/')
