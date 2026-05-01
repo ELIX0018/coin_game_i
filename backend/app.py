@@ -49,40 +49,108 @@ class Game:
         self.initialize_walls()
         self.initialize_traps()
 
-    def has_path(self):
-        start = (0, 0)
-        end = (self.grid_size - 1, self.grid_size - 1)
-        
-        if start in self.walls or end in self.walls:
-            return False
-        
+    def get_all_connected_regions(self):
         visited = set()
-        queue = [start]
-        visited.add(start)
-        
+        regions = []
         directions = [(0, 1), (0, -1), (1, 0), (-1, 0)]
         
-        while queue:
-            x, y = queue.pop(0)
-            
-            if (x, y) == end:
-                return True
-            
+        for x in range(self.grid_size):
+            for y in range(self.grid_size):
+                pos = (x, y)
+                if pos not in self.walls and pos not in visited:
+                    region = set()
+                    queue = [pos]
+                    visited.add(pos)
+                    region.add(pos)
+                    
+                    while queue:
+                        cx, cy = queue.pop(0)
+                        for dx, dy in directions:
+                            nx, ny = cx + dx, cy + dy
+                            if 0 <= nx < self.grid_size and 0 <= ny < self.grid_size:
+                                npos = (nx, ny)
+                                if npos not in self.walls and npos not in visited:
+                                    visited.add(npos)
+                                    region.add(npos)
+                                    queue.append(npos)
+                    
+                    regions.append(region)
+        
+        return regions
+
+    def get_player_start_positions(self):
+        return [
+            (1, 1),
+            (self.grid_size - 2, 1),
+            (1, self.grid_size - 2),
+            (self.grid_size - 2, self.grid_size - 2),
+            (0, self.grid_size - 1),
+            (self.grid_size - 1, 0),
+            (self.grid_size - 1, self.grid_size - 1),
+            (0, 0)
+        ]
+
+    def find_wall_to_remove(self, main_region, other_region):
+        directions = [(0, 1), (0, -1), (1, 0), (-1, 0)]
+        
+        for pos in other_region:
+            x, y = pos
             for dx, dy in directions:
                 nx, ny = x + dx, y + dy
                 if 0 <= nx < self.grid_size and 0 <= ny < self.grid_size:
-                    if (nx, ny) not in visited and (nx, ny) not in self.walls:
-                        visited.add((nx, ny))
-                        queue.append((nx, ny))
+                    wall_pos = (nx, ny)
+                    if wall_pos in self.walls:
+                        for dx2, dy2 in directions:
+                            nx2, ny2 = nx + dx2, ny + dy2
+                            if 0 <= nx2 < self.grid_size and 0 <= ny2 < self.grid_size:
+                                if (nx2, ny2) in main_region:
+                                    return wall_pos
         
-        return False
+        return None
+
+    def ensure_single_region(self):
+        start_positions = self.get_player_start_positions()
+        
+        for pos in start_positions:
+            if pos in self.walls:
+                self.walls.remove(pos)
+        
+        regions = self.get_all_connected_regions()
+        
+        if len(regions) <= 1:
+            return True
+        
+        regions_with_starts = []
+        for i, region in enumerate(regions):
+            has_start = any(pos in region for pos in start_positions)
+            if has_start:
+                regions_with_starts.append((i, region))
+        
+        if not regions_with_starts:
+            return False
+        
+        main_region_idx, main_region = regions_with_starts[0]
+        
+        for i, region in enumerate(regions):
+            if i == main_region_idx:
+                continue
+            
+            wall_to_remove = self.find_wall_to_remove(main_region, region)
+            if wall_to_remove:
+                self.walls.remove(wall_to_remove)
+                main_region = main_region.union(region)
+                main_region.add(wall_to_remove)
+        
+        return True
 
     def initialize_walls(self):
         total_blocks = self.grid_size * self.grid_size
         wall_count = int(total_blocks * self.wall_ratio)
         
+        start_positions = self.get_player_start_positions()
+        
         attempts = 0
-        max_attempts = 100
+        max_attempts = 50
         
         while attempts < max_attempts:
             self.walls = set()
@@ -91,13 +159,16 @@ class Game:
             while len(temp_walls) < wall_count:
                 x = random.randint(0, self.grid_size - 1)
                 y = random.randint(0, self.grid_size - 1)
-                if (x, y) != (0, 0) and (x, y) != (self.grid_size - 1, self.grid_size - 1):
-                    temp_walls.add((x, y))
+                pos = (x, y)
+                if pos not in start_positions:
+                    temp_walls.add(pos)
             
-            self.walls = temp_walls
+            self.walls = temp_walls.copy()
             
-            if self.has_path():
-                return
+            if self.ensure_single_region():
+                regions = self.get_all_connected_regions()
+                if len(regions) == 1:
+                    return
             
             attempts += 1
         
