@@ -8,6 +8,11 @@ import uuid
 import qrcode
 import io
 import base64
+import json
+import os
+
+MAPS_DIR = os.path.join(os.path.dirname(__file__), 'maps')
+os.makedirs(MAPS_DIR, exist_ok=True)
 
 app = Flask(__name__)
 CORS(app)
@@ -45,9 +50,47 @@ class Game:
         self.grid_size = self.config.get('grid_size', 20)
         self.wall_ratio = self.config.get('wall_ratio', 0.2)
         self.trap_ratio = self.config.get('trap_ratio', 0.05)
+        self.custom_map_data = self.config.get('custom_map', None)
         self.color_index = 0
-        self.initialize_walls()
-        self.initialize_traps()
+        
+        if self.custom_map_data:
+            self.initialize_from_custom_map()
+        else:
+            self.initialize_walls()
+            self.initialize_traps()
+    
+    def initialize_from_custom_map(self):
+        map_data = self.custom_map_data
+        self.grid_size = map_data.get('grid_size', 20)
+        self.walls = set()
+        self.traps = set()
+        
+        walls_list = map_data.get('walls', [])
+        for wall in walls_list:
+            self.walls.add((wall[0], wall[1]))
+        
+        traps_list = map_data.get('traps', [])
+        for trap in traps_list:
+            self.traps.add((trap[0], trap[1]))
+
+    def get_player_start_positions(self):
+        return [
+            (1, 1),
+            (self.grid_size - 2, 1),
+            (1, self.grid_size - 2),
+            (self.grid_size - 2, self.grid_size - 2),
+            (0, self.grid_size - 1),
+            (self.grid_size - 1, 0),
+            (self.grid_size - 1, self.grid_size - 1),
+            (0, 0)
+        ]
+    
+    def get_custom_start_positions(self):
+        if self.custom_map_data:
+            spawns = self.custom_map_data.get('spawns', [])
+            if spawns and len(spawns) > 0:
+                return [(s[0], s[1]) for s in spawns]
+        return self.get_player_start_positions()
 
     def initialize_walls(self):
         total_blocks = self.grid_size * self.grid_size
@@ -118,22 +161,30 @@ class Game:
         color = PLAYER_COLORS[self.color_index % len(PLAYER_COLORS)]
         self.color_index += 1
         
-        start_positions = [
-            (1, 1),
-            (self.grid_size - 2, 1),
-            (1, self.grid_size - 2),
-            (self.grid_size - 2, self.grid_size - 2),
-            (0, self.grid_size - 1),
-            (self.grid_size - 1, 0),
-            (self.grid_size - 1, self.grid_size - 1),
-            (0, 0)
-        ]
+        start_positions = self.get_custom_start_positions()
+        
+        occupied_positions = set()
+        for player in self.players.values():
+            occupied_positions.add((player['x'], player['y']))
         
         player_x, player_y = 0, 0
+        found = False
         for pos in start_positions:
-            if pos not in self.walls:
+            if pos not in self.walls and pos not in occupied_positions:
                 player_x, player_y = pos
+                found = True
                 break
+        
+        if not found:
+            for x in range(self.grid_size):
+                for y in range(self.grid_size):
+                    pos = (x, y)
+                    if pos not in self.walls and pos not in occupied_positions:
+                        player_x, player_y = pos
+                        found = True
+                        break
+                if found:
+                    break
         
         self.players[sid] = {
             'name': name,
@@ -264,8 +315,12 @@ class Game:
         self.wall_ratio = self.config.get('wall_ratio', 0.2)
         self.trap_ratio = self.config.get('trap_ratio', 0.05)
         self.color_index = 0
-        self.initialize_walls()
-        self.initialize_traps()
+        
+        if self.custom_map_data:
+            self.initialize_from_custom_map()
+        else:
+            self.initialize_walls()
+            self.initialize_traps()
 
     def get_game_state(self):
         current_time = time.time()
@@ -318,6 +373,90 @@ def generate_qr_code(room_id):
     
     return base64.b64encode(buffer.getvalue()).decode('utf-8')
 
+def validate_map(map_data):
+    grid_size = map_data.get('grid_size', 20)
+    walls = set()
+    for wall in map_data.get('walls', []):
+        walls.add((wall[0], wall[1]))
+    
+    total_blocks = grid_size * grid_size
+    wall_count = len(walls)
+    wall_ratio = wall_count / total_blocks if total_blocks > 0 else 0
+    
+    warnings = []
+    
+    if wall_ratio > 0.4:
+        warnings.append({
+            'type': 'wall_ratio_exceeded',
+            'message': f'墙壁占比超过40%（当前: {wall_ratio*100:.1f}%）',
+            'ratio': wall_ratio
+        })
+    
+    visited = set()
+    directions = [(0, 1), (0, -1), (1, 0), (-1, 0)]
+    regions = []
+    
+    for x in range(grid_size):
+        for y in range(grid_size):
+            pos = (x, y)
+            if pos not in walls and pos not in visited:
+                region = set()
+                queue = [pos]
+                visited.add(pos)
+                region.add(pos)
+                
+                while queue:
+                    cx, cy = queue.pop(0)
+                    for dx, dy in directions:
+                        nx, ny = cx + dx, cy + dy
+                        if 0 <= nx < grid_size and 0 <= ny < grid_size:
+                            npos = (nx, ny)
+                            if npos not in walls and npos not in visited:
+                                visited.add(npos)
+                                region.add(npos)
+                                queue.append(npos)
+                
+                regions.append(region)
+    
+    if len(regions) > 1:
+        spawns = map_data.get('spawns', [])
+        spawn_regions = set()
+        
+        for spawn in spawns:
+            spawn_pos = (spawn[0], spawn[1])
+            for i, region in enumerate(regions):
+                if spawn_pos in region:
+                    spawn_regions.add(i)
+                    break
+        
+        if len(spawn_regions) > 1 or (len(spawns) == 0 and len(regions) > 1):
+            warnings.append({
+                'type': 'closed_loop_detected',
+                'message': '检测到墙壁形成闭环，可能导致部分玩家无法通行',
+                'region_count': len(regions)
+            })
+    
+    return {
+        'valid': True,
+        'warnings': warnings
+    }
+
+def get_user_maps_file(user_id):
+    user_file = os.path.join(MAPS_DIR, f'{user_id}.json')
+    return user_file
+
+def load_user_maps(user_id):
+    user_file = get_user_maps_file(user_id)
+    if os.path.exists(user_file):
+        with open(user_file, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    return []
+
+def save_user_maps(user_id, maps):
+    user_file = get_user_maps_file(user_id)
+    with open(user_file, 'w', encoding='utf-8') as f:
+        json.dump(maps, f, ensure_ascii=False, indent=2)
+
 @socketio.on('create_room')
 def handle_create_room(data):
     room_id = str(uuid.uuid4())[:6]
@@ -331,6 +470,11 @@ def handle_create_room(data):
         'trap_ratio': float(data.get('trap_ratio', 0.05)),
         'game_duration': int(data.get('game_duration', 60))
     }
+    
+    custom_map = data.get('custom_map', None)
+    if custom_map:
+        config['custom_map'] = custom_map
+        config['grid_size'] = custom_map.get('grid_size', 20)
     
     ROOMS[room_id] = Game(room_id, config)
     
@@ -590,6 +734,87 @@ def handle_get_game_state():
     
     game = ROOMS[room_id]
     emit('game_state_update', game.get_game_state())
+
+@socketio.on('validate_map')
+def handle_validate_map(data):
+    map_data = data.get('map_data', {})
+    validation = validate_map(map_data)
+    emit('map_validation_result', validation)
+
+@socketio.on('save_map')
+def handle_save_map(data):
+    user_id = data.get('user_id', 'guest')
+    map_data = data.get('map_data', {})
+    map_name = data.get('map_name', '未命名地图')
+    
+    maps = load_user_maps(user_id)
+    
+    map_id = str(uuid.uuid4())[:8]
+    new_map = {
+        'id': map_id,
+        'name': map_name,
+        'created_at': time.time(),
+        'map_data': map_data
+    }
+    
+    maps.append(new_map)
+    save_user_maps(user_id, maps)
+    
+    emit('map_saved', {
+        'success': True,
+        'map_id': map_id,
+        'map_name': map_name
+    })
+
+@socketio.on('list_maps')
+def handle_list_maps(data):
+    user_id = data.get('user_id', 'guest')
+    maps = load_user_maps(user_id)
+    
+    formatted_maps = []
+    for m in maps:
+        formatted_maps.append({
+            'id': m.get('id'),
+            'name': m.get('name', '未命名地图'),
+            'created_at': m.get('created_at'),
+            'grid_size': m.get('map_data', {}).get('grid_size', 20)
+        })
+    
+    emit('maps_list', {
+        'maps': formatted_maps
+    })
+
+@socketio.on('load_map')
+def handle_load_map(data):
+    user_id = data.get('user_id', 'guest')
+    map_id = data.get('map_id')
+    
+    maps = load_user_maps(user_id)
+    
+    for m in maps:
+        if m.get('id') == map_id:
+            emit('map_loaded', {
+                'success': True,
+                'map_data': m.get('map_data'),
+                'map_name': m.get('name')
+            })
+            return
+    
+    emit('error', {'message': 'Map not found'})
+
+@socketio.on('delete_map')
+def handle_delete_map(data):
+    user_id = data.get('user_id', 'guest')
+    map_id = data.get('map_id')
+    
+    maps = load_user_maps(user_id)
+    new_maps = [m for m in maps if m.get('id') != map_id]
+    
+    if len(new_maps) < len(maps):
+        save_user_maps(user_id, new_maps)
+        emit('map_deleted', {'success': True})
+    else:
+        emit('error', {'message': 'Map not found'})
 
 @socketio.on('disconnect')
 def handle_disconnect():
