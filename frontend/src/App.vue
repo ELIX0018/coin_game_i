@@ -1,6 +1,125 @@
 <template>
   <div class="app">
-    <div v-if="!inRoom" class="lobby">
+    <div v-if="isMapEditor" class="map-editor">
+      <div class="map-editor-header">
+        <h1>地图编辑器</h1>
+        <button @click="closeMapEditor" class="btn btn-secondary btn-small">
+          返回
+        </button>
+      </div>
+      
+      <div class="map-editor-controls">
+        <div class="control-group">
+          <label>地图尺寸：</label>
+          <select v-model="mapEditorGridSize" class="select-input" @change="onMapSizeChange">
+            <option :value="15">15×15 (小型)</option>
+            <option :value="20">20×20 (标准)</option>
+            <option :value="25">25×25 (大型)</option>
+            <option :value="30">30×30 (超大)</option>
+          </select>
+        </div>
+        
+        <div class="control-group">
+          <label>工具选择：</label>
+          <div class="tool-buttons">
+            <button 
+              @click="mapEditorTool = 'wall'" 
+              :class="['btn btn-small tool-btn', { active: mapEditorTool === 'wall' }]"
+            >
+              墙壁
+            </button>
+            <button 
+              @click="mapEditorTool = 'trap'" 
+              :class="['btn btn-small tool-btn', { active: mapEditorTool === 'trap' }]"
+            >
+              陷阱
+            </button>
+            <button 
+              @click="mapEditorTool = 'spawn'" 
+              :class="['btn btn-small tool-btn', { active: mapEditorTool === 'spawn' }]"
+            >
+              出生点 ({{ mapEditorSpawns.length }}/8)
+            </button>
+            <button 
+              @click="mapEditorTool = 'eraser'" 
+              :class="['btn btn-small tool-btn', { active: mapEditorTool === 'eraser' }]"
+            >
+              橡皮擦
+            </button>
+          </div>
+        </div>
+      </div>
+      
+      <div class="map-editor-legend">
+        <div class="legend-item">
+          <div class="legend-color" style="background-color: #FFFFFF; border: 1px solid #ddd;"></div>
+          <span>空地</span>
+        </div>
+        <div class="legend-item">
+          <div class="legend-color" style="background-color: #666666;"></div>
+          <span>墙壁</span>
+        </div>
+        <div class="legend-item">
+          <div class="legend-color" style="background-color: #FF0000;"></div>
+          <span>陷阱</span>
+        </div>
+        <div class="legend-item" v-for="(color, index) in MAP_EDITOR_COLORS.spawns" :key="index">
+          <div class="legend-color" :style="{ backgroundColor: color }"></div>
+          <span>出生点{{ index + 1 }}</span>
+        </div>
+      </div>
+      
+      <div v-if="mapEditorWarnings.length > 0" class="map-warnings">
+        <h4>⚠️ 地图警告：</h4>
+        <div 
+          v-for="(warning, index) in mapEditorWarnings" 
+          :key="index" 
+          class="warning-item"
+        >
+          {{ warning.message }}
+        </div>
+      </div>
+      
+      <div class="map-editor-grid-container">
+        <div class="map-editor-grid" :style="getMapEditorGridStyle()">
+          <template v-for="y in mapEditorGridSize" :key="'row-' + y">
+            <div 
+              class="map-cell"
+              v-for="x in mapEditorGridSize" 
+              :key="'cell-' + y + '-' + x"
+              :style="getMapEditorCellStyle(x - 1, y - 1)"
+              @click="toggleMapEditorCell(x - 1, y - 1)"
+            >
+              <div v-if="getMapEditorSpawnIndex(x - 1, y - 1) >= 0" class="spawn-number">
+                {{ getMapEditorSpawnIndex(x - 1, y - 1) + 1 }}
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+      
+      <div class="map-editor-footer">
+        <div class="form-group">
+          <label>地图名称：</label>
+          <input 
+            v-model="mapEditorName" 
+            type="text" 
+            placeholder="输入地图名称"
+            class="map-name-input"
+          />
+        </div>
+        <div class="footer-actions">
+          <button @click="clearMapEditor" class="btn btn-secondary">
+            清空地图
+          </button>
+          <button @click="saveCurrentMap" class="btn btn-primary">
+            保存地图
+          </button>
+        </div>
+      </div>
+    </div>
+    
+    <div v-else-if="!inRoom" class="lobby">
       <h1>金币争夺游戏</h1>
       
       <div v-if="errorMessage" class="error">{{ errorMessage }}</div>
@@ -94,6 +213,65 @@
             <option :value="90">90秒</option>
             <option :value="120">120秒</option>
           </select>
+        </div>
+        
+        <div class="form-group">
+          <label>自定义地图：</label>
+          <div class="custom-map-section">
+            <label class="checkbox-label">
+              <input 
+                type="checkbox" 
+                v-model="useCustomMap"
+              />
+              使用自定义地图
+            </label>
+            
+            <div v-if="useCustomMap" class="map-selection">
+              <div class="form-group">
+                <label>选择已保存的地图：</label>
+                <select v-model="selectedMapId" class="select-input" @change="loadSelectedMap">
+                  <option value="">-- 选择地图 --</option>
+                  <option v-for="map in userMaps" :key="map.id" :value="map.id">
+                    {{ map.name }} ({{ map.grid_size }}×{{ map.grid_size }})
+                  </option>
+                </select>
+              </div>
+              
+              <div v-if="loadedCustomMap" class="map-info">
+                <span class="success-text">✓ 已加载地图</span>
+                <span class="map-details">
+                  墙壁: {{ loadedCustomMap.walls?.length || 0 }} | 
+                  陷阱: {{ loadedCustomMap.traps?.length || 0 }} | 
+                  出生点: {{ loadedCustomMap.spawns?.length || 0 }}
+                </span>
+              </div>
+              
+              <div class="map-actions">
+                <button 
+                  @click="openMapEditor" 
+                  class="btn btn-secondary btn-small"
+                >
+                  编辑新地图
+                </button>
+                <button 
+                  v-if="selectedMapId"
+                  @click="deleteSelectedMap" 
+                  class="btn btn-danger btn-small"
+                >
+                  删除地图
+                </button>
+              </div>
+            </div>
+            
+            <div v-else class="map-actions">
+              <button 
+                @click="openMapEditor" 
+                class="btn btn-secondary btn-small"
+              >
+                编辑地图
+              </button>
+            </div>
+          </div>
         </div>
       </div>
       
@@ -317,6 +495,35 @@ const wallRatio = ref(0.2)
 const trapRatio = ref(0.05)
 const gameDuration = ref(60)
 
+const isMapEditor = ref(false)
+const mapEditorGridSize = ref(20)
+const mapEditorTool = ref('wall')
+const mapEditorWalls = ref([])
+const mapEditorTraps = ref([])
+const mapEditorSpawns = ref([])
+const mapEditorName = ref('')
+const mapEditorWarnings = ref([])
+const userMaps = ref([])
+const selectedMapId = ref(null)
+const useCustomMap = ref(false)
+const loadedCustomMap = ref(null)
+
+const MAP_EDITOR_COLORS = {
+  empty: '#FFFFFF',
+  wall: '#666666',
+  trap: '#FF0000',
+  spawns: [
+    '#FF6B6B',
+    '#4ECDC4',
+    '#45B7D1',
+    '#96CEB4',
+    '#FFEAA7',
+    '#DDA0DD',
+    '#98D8C8',
+    '#F7DC6F'
+  ]
+}
+
 const gameState = reactive({
   players: {},
   walls: [],
@@ -463,6 +670,38 @@ const setupSocket = (isSecondPlayer = false) => {
     }
   })
   
+  if (!isSecondPlayer) {
+    sock.on('map_validation_result', (data) => {
+      mapEditorWarnings.value = data.warnings || []
+    })
+    
+    sock.on('map_saved', (data) => {
+      alert(`地图 "${data.map_name}" 保存成功！`)
+      loadUserMaps()
+    })
+    
+    sock.on('maps_list', (data) => {
+      userMaps.value = data.maps || []
+    })
+    
+    sock.on('map_loaded', (data) => {
+      if (data.success) {
+        loadedCustomMap.value = data.map_data
+        mapEditorGridSize.value = data.map_data.grid_size || 20
+        mapEditorWalls.value = data.map_data.walls || []
+        mapEditorTraps.value = data.map_data.traps || []
+        mapEditorSpawns.value = data.map_data.spawns || []
+        mapEditorName.value = data.map_name || ''
+        validateMapEditor()
+      }
+    })
+    
+    sock.on('map_deleted', () => {
+      alert('地图删除成功！')
+      loadUserMaps()
+    })
+  }
+  
   return sock
 }
 
@@ -523,6 +762,10 @@ const resetGame = () => {
   mySid2.value = null
   qrCodeData.value = ''
   showCreateOptions.value = false
+  isMapEditor.value = false
+  useCustomMap.value = false
+  selectedMapId.value = null
+  loadedCustomMap.value = null
   stopTimer()
   
   gameMode.value = 'online'
@@ -546,6 +789,214 @@ const resetGame = () => {
   gameState.config = {}
 }
 
+const getUserId = () => {
+  let userId = localStorage.getItem('coin_game_user_id')
+  if (!userId) {
+    userId = 'user_' + Math.random().toString(36).substring(2, 15)
+    localStorage.setItem('coin_game_user_id', userId)
+  }
+  return userId
+}
+
+const loadUserMaps = () => {
+  socket.value.emit('list_maps', { user_id: getUserId() })
+}
+
+const validateMapEditor = () => {
+  const mapData = {
+    grid_size: mapEditorGridSize.value,
+    walls: mapEditorWalls.value,
+    traps: mapEditorTraps.value,
+    spawns: mapEditorSpawns.value
+  }
+  socket.value.emit('validate_map', { map_data: mapData })
+}
+
+const isMapEditorWall = (x, y) => {
+  return mapEditorWalls.value.some(w => w[0] === x && w[1] === y)
+}
+
+const isMapEditorTrap = (x, y) => {
+  return mapEditorTraps.value.some(t => t[0] === x && t[1] === y)
+}
+
+const getMapEditorSpawnIndex = (x, y) => {
+  for (let i = 0; i < mapEditorSpawns.value.length; i++) {
+    if (mapEditorSpawns.value[i][0] === x && mapEditorSpawns.value[i][1] === y) {
+      return i
+    }
+  }
+  return -1
+}
+
+const getMapEditorCellColor = (x, y) => {
+  const spawnIndex = getMapEditorSpawnIndex(x, y)
+  if (spawnIndex >= 0) {
+    return MAP_EDITOR_COLORS.spawns[spawnIndex % MAP_EDITOR_COLORS.spawns.length]
+  }
+  if (isMapEditorTrap(x, y)) {
+    return MAP_EDITOR_COLORS.trap
+  }
+  if (isMapEditorWall(x, y)) {
+    return MAP_EDITOR_COLORS.wall
+  }
+  return MAP_EDITOR_COLORS.empty
+}
+
+const toggleMapEditorCell = (x, y) => {
+  const tool = mapEditorTool.value
+  const walls = mapEditorWalls.value
+  const traps = mapEditorTraps.value
+  const spawns = mapEditorSpawns.value
+  
+  const wallIndex = walls.findIndex(w => w[0] === x && w[1] === y)
+  const trapIndex = traps.findIndex(t => t[0] === x && t[1] === y)
+  const spawnIndex = spawns.findIndex(s => s[0] === x && s[1] === y)
+  
+  if (tool === 'wall') {
+    if (wallIndex >= 0) {
+      walls.splice(wallIndex, 1)
+    } else {
+      if (trapIndex >= 0) traps.splice(trapIndex, 1)
+      if (spawnIndex >= 0) spawns.splice(spawnIndex, 1)
+      walls.push([x, y])
+    }
+  } else if (tool === 'trap') {
+    if (trapIndex >= 0) {
+      traps.splice(trapIndex, 1)
+    } else {
+      if (wallIndex >= 0) walls.splice(wallIndex, 1)
+      if (spawnIndex >= 0) spawns.splice(spawnIndex, 1)
+      traps.push([x, y])
+    }
+  } else if (tool === 'spawn') {
+    if (spawnIndex >= 0) {
+      spawns.splice(spawnIndex, 1)
+    } else if (spawns.length < 8) {
+      if (wallIndex >= 0) walls.splice(wallIndex, 1)
+      if (trapIndex >= 0) traps.splice(trapIndex, 1)
+      spawns.push([x, y])
+    } else {
+      alert('最多只能设置8个出生点！')
+    }
+  } else if (tool === 'eraser') {
+    if (wallIndex >= 0) walls.splice(wallIndex, 1)
+    if (trapIndex >= 0) traps.splice(trapIndex, 1)
+    if (spawnIndex >= 0) spawns.splice(spawnIndex, 1)
+  }
+  
+  validateMapEditor()
+}
+
+const saveCurrentMap = () => {
+  if (!mapEditorName.value.trim()) {
+    alert('请输入地图名称！')
+    return
+  }
+  
+  const mapData = {
+    grid_size: mapEditorGridSize.value,
+    walls: [...mapEditorWalls.value],
+    traps: [...mapEditorTraps.value],
+    spawns: [...mapEditorSpawns.value]
+  }
+  
+  socket.value.emit('save_map', {
+    user_id: getUserId(),
+    map_name: mapEditorName.value.trim(),
+    map_data: mapData
+  })
+}
+
+const loadSelectedMap = () => {
+  if (selectedMapId.value) {
+    socket.value.emit('load_map', {
+      user_id: getUserId(),
+      map_id: selectedMapId.value
+    })
+  }
+}
+
+const deleteSelectedMap = () => {
+  if (selectedMapId.value && confirm('确定要删除这个地图吗？')) {
+    socket.value.emit('delete_map', {
+      user_id: getUserId(),
+      map_id: selectedMapId.value
+    })
+    selectedMapId.value = null
+    loadedCustomMap.value = null
+  }
+}
+
+const openMapEditor = () => {
+  mapEditorGridSize.value = gridSize.value
+  mapEditorWalls.value = []
+  mapEditorTraps.value = []
+  mapEditorSpawns.value = []
+  mapEditorName.value = ''
+  mapEditorTool.value = 'wall'
+  mapEditorWarnings.value = []
+  isMapEditor.value = true
+  validateMapEditor()
+}
+
+const closeMapEditor = () => {
+  isMapEditor.value = false
+  loadUserMaps()
+}
+
+const onMapSizeChange = () => {
+  if (mapEditorWalls.value.length > 0 || mapEditorTraps.value.length > 0 || mapEditorSpawns.value.length > 0) {
+    if (confirm('更改地图尺寸将清空当前地图数据，确定继续吗？')) {
+      mapEditorWalls.value = []
+      mapEditorTraps.value = []
+      mapEditorSpawns.value = []
+      validateMapEditor()
+    }
+  }
+}
+
+const getMapEditorCellSize = () => {
+  const size = mapEditorGridSize.value
+  if (size <= 15) return 28
+  if (size <= 20) return 24
+  if (size <= 25) return 20
+  return 16
+}
+
+const getMapEditorGridStyle = () => {
+  const cellSize = getMapEditorCellSize()
+  const size = mapEditorGridSize.value
+  return {
+    gridTemplateColumns: `repeat(${size}, ${cellSize}px)`,
+    gridTemplateRows: `repeat(${size}, ${cellSize}px)`
+  }
+}
+
+const getMapEditorCellStyle = (x, y) => {
+  const color = getMapEditorCellColor(x, y)
+  const cellSize = getMapEditorCellSize()
+  return {
+    backgroundColor: color,
+    width: `${cellSize}px`,
+    height: `${cellSize}px`,
+    borderRadius: '6px',
+    border: '1px solid #ddd',
+    boxSizing: 'border-box',
+    position: 'relative',
+    cursor: 'pointer'
+  }
+}
+
+const clearMapEditor = () => {
+  if (confirm('确定要清空当前地图吗？')) {
+    mapEditorWalls.value = []
+    mapEditorTraps.value = []
+    mapEditorSpawns.value = []
+    validateMapEditor()
+  }
+}
+
 const handleCreateRoom = () => {
   if (!playerName.value.trim()) {
     errorMessage.value = '请输入玩家名称'
@@ -557,13 +1008,24 @@ const handleCreateRoom = () => {
     return
   }
   
-  socket.value.emit('create_room', {
+  const createData = {
     game_mode: gameMode.value,
     grid_size: gridSize.value,
     wall_ratio: wallRatio.value,
     trap_ratio: trapRatio.value,
     game_duration: gameDuration.value
-  })
+  }
+  
+  if (useCustomMap.value && loadedCustomMap.value) {
+    createData.custom_map = {
+      grid_size: loadedCustomMap.value.grid_size,
+      walls: loadedCustomMap.value.walls,
+      traps: loadedCustomMap.value.traps,
+      spawns: loadedCustomMap.value.spawns
+    }
+  }
+  
+  socket.value.emit('create_room', createData)
 }
 
 const joinCurrentRoom = () => {
@@ -801,6 +1263,10 @@ onMounted(() => {
   socket.value = setupSocket(false)
   socket2.value = setupSocket(true)
   window.addEventListener('keydown', handleKeyDown)
+  
+  setTimeout(() => {
+    loadUserMaps()
+  }, 500)
 })
 
 onUnmounted(() => {
@@ -1421,5 +1887,233 @@ body {
   color: #555;
   margin-bottom: 10px;
   font-size: 14px;
+}
+
+.checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  color: #555;
+  font-weight: 500;
+}
+
+.checkbox-label input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+}
+
+.custom-map-section {
+  margin-top: 10px;
+}
+
+.map-selection {
+  margin-top: 15px;
+  padding: 15px;
+  background: white;
+  border-radius: 8px;
+}
+
+.map-info {
+  margin-top: 10px;
+  padding: 10px;
+  background: #e8f5e9;
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.success-text {
+  color: #2e7d32;
+  font-weight: bold;
+}
+
+.map-details {
+  color: #555;
+  font-size: 14px;
+}
+
+.map-actions {
+  margin-top: 10px;
+  display: flex;
+  gap: 10px;
+}
+
+.btn-danger {
+  background: #dc3545;
+  color: white;
+}
+
+.btn-danger:hover {
+  background: #c82333;
+}
+
+.map-editor {
+  max-width: 1200px;
+  margin: 0 auto;
+  background: white;
+  padding: 20px;
+  border-radius: 16px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+}
+
+.map-editor-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.map-editor-header h1 {
+  color: #333;
+  margin: 0;
+}
+
+.map-editor-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  margin-bottom: 20px;
+  padding: 15px;
+  background: #f8f9fa;
+  border-radius: 12px;
+}
+
+.control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.control-group label {
+  color: #555;
+  font-weight: 500;
+}
+
+.tool-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tool-btn {
+  background: white;
+  color: #333;
+  border: 2px solid #ddd;
+}
+
+.tool-btn:hover {
+  background: #f0f0f0;
+}
+
+.tool-btn.active {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+  border-color: #667eea;
+}
+
+.map-editor-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 15px;
+  margin-bottom: 20px;
+  padding: 10px;
+  background: #f8f9fa;
+  border-radius: 8px;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-color {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border: 1px solid #ddd;
+}
+
+.legend-item span {
+  font-size: 13px;
+  color: #555;
+}
+
+.map-warnings {
+  margin-bottom: 20px;
+  padding: 15px;
+  background: #fff3cd;
+  border-radius: 8px;
+  border-left: 4px solid #ffc107;
+}
+
+.map-warnings h4 {
+  color: #856404;
+  margin-bottom: 10px;
+}
+
+.warning-item {
+  color: #856404;
+  padding: 5px 0;
+  font-size: 14px;
+}
+
+.map-editor-grid-container {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 20px;
+  overflow-x: auto;
+  padding: 10px;
+}
+
+.map-editor-grid {
+  display: grid;
+  gap: 1px;
+  background: #ddd;
+  padding: 4px;
+  border-radius: 8px;
+}
+
+.map-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.1s;
+}
+
+.map-cell:hover {
+  transform: scale(1.05);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  z-index: 1;
+}
+
+.spawn-number {
+  font-weight: bold;
+  font-size: 12px;
+  color: white;
+  text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.map-editor-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  padding: 15px;
+  background: #f8f9fa;
+  border-radius: 12px;
+}
+
+.map-name-input {
+  width: 200px;
+}
+
+.footer-actions {
+  display: flex;
+  gap: 10px;
 }
 </style>
