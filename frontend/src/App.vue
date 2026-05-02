@@ -672,19 +672,23 @@ const setupSocket = (isSecondPlayer = false) => {
   
   if (!isSecondPlayer) {
     sock.on('map_validation_result', (data) => {
+      console.log('Received map_validation_result:', data)
       mapEditorWarnings.value = data.warnings || []
     })
     
     sock.on('map_saved', (data) => {
+      console.log('Received map_saved:', data)
       alert(`地图 "${data.map_name}" 保存成功！`)
       loadUserMaps()
     })
     
     sock.on('maps_list', (data) => {
+      console.log('Received maps_list:', data)
       userMaps.value = data.maps || []
     })
     
     sock.on('map_loaded', (data) => {
+      console.log('Received map_loaded:', data)
       if (data.success) {
         loadedCustomMap.value = data.map_data
         mapEditorGridSize.value = data.map_data.grid_size || 20
@@ -697,6 +701,7 @@ const setupSocket = (isSecondPlayer = false) => {
     })
     
     sock.on('map_deleted', () => {
+      console.log('Received map_deleted')
       alert('地图删除成功！')
       loadUserMaps()
     })
@@ -809,7 +814,12 @@ const validateMapEditor = () => {
     traps: mapEditorTraps.value,
     spawns: mapEditorSpawns.value
   }
-  socket.value.emit('validate_map', { map_data: mapData })
+  console.log('validateMapEditor called, emitting validate_map:', mapData)
+  if (socket.value) {
+    socket.value.emit('validate_map', { map_data: mapData })
+  } else {
+    console.error('socket.value is null in validateMapEditor!')
+  }
 }
 
 const isMapEditorWall = (x, y) => {
@@ -889,6 +899,10 @@ const toggleMapEditorCell = (x, y) => {
 }
 
 const saveCurrentMap = () => {
+  console.log('saveCurrentMap called')
+  console.log('socket.value:', socket.value)
+  console.log('mapEditorName:', mapEditorName.value)
+  
   if (!mapEditorName.value.trim()) {
     alert('请输入地图名称！')
     return
@@ -901,11 +915,22 @@ const saveCurrentMap = () => {
     spawns: [...mapEditorSpawns.value]
   }
   
-  socket.value.emit('save_map', {
+  console.log('Emitting save_map event:', {
     user_id: getUserId(),
     map_name: mapEditorName.value.trim(),
     map_data: mapData
   })
+  
+  if (socket.value) {
+    socket.value.emit('save_map', {
+      user_id: getUserId(),
+      map_name: mapEditorName.value.trim(),
+      map_data: mapData
+    })
+  } else {
+    console.error('socket.value is null!')
+    alert('Socket 连接未初始化，请刷新页面重试')
+  }
 }
 
 const loadSelectedMap = () => {
