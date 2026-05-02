@@ -158,7 +158,8 @@ class Game:
         if len(self.players) >= 8:
             return None
         
-        color = PLAYER_COLORS[self.color_index % len(PLAYER_COLORS)]
+        player_order = self.color_index
+        color = PLAYER_COLORS[player_order % len(PLAYER_COLORS)]
         self.color_index += 1
         
         start_positions = self.get_custom_start_positions()
@@ -169,11 +170,19 @@ class Game:
         
         player_x, player_y = 0, 0
         found = False
-        for pos in start_positions:
-            if pos not in self.walls and pos not in occupied_positions:
-                player_x, player_y = pos
+        
+        if player_order < len(start_positions):
+            preferred_pos = start_positions[player_order]
+            if preferred_pos not in self.walls and preferred_pos not in occupied_positions:
+                player_x, player_y = preferred_pos
                 found = True
-                break
+        
+        if not found:
+            for pos in start_positions:
+                if pos not in self.walls and pos not in occupied_positions:
+                    player_x, player_y = pos
+                    found = True
+                    break
         
         if not found:
             for x in range(self.grid_size):
