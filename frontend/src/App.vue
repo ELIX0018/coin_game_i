@@ -47,6 +47,37 @@
           </div>
         </div>
         
+        <div class="form-group">
+          <label>游戏类型：</label>
+          <div class="radio-group">
+            <label class="radio-label">
+              <input 
+                type="radio" 
+                v-model="gameModeType" 
+                value="classic"
+              />
+              经典模式
+            </label>
+            <label class="radio-label">
+              <input 
+                type="radio" 
+                v-model="gameModeType" 
+                value="chase"
+              />
+              追逐模式
+            </label>
+          </div>
+        </div>
+        
+        <div v-if="gameModeType === 'chase'" class="form-group">
+          <label>蓝色方块数量：</label>
+          <select v-model="blueBlockRatio" class="select-input">
+            <option :value="0.02">少 (2%)</option>
+            <option :value="0.03">中 (3%)</option>
+            <option :value="0.05">多 (5%)</option>
+          </select>
+        </div>
+        
         <div v-if="gameMode === 'local'" class="form-group">
           <label>玩家2名称：</label>
           <input 
@@ -117,15 +148,27 @@
       
       <div class="instructions">
         <h3>游戏规则：</h3>
-        <ul>
-          <li>20×20 的像素块场地</li>
-          <li>控制你的彩色像素块移动</li>
-          <li>收集金色像素块获得分数</li>
-          <li>灰色方块是墙壁，无法通过</li>
-          <li><span style="color: #FF0000; font-weight: bold;">红色方块是陷阱，触碰后禁锢5秒</span></li>
-          <li><span style="color: #4169E1; font-weight: bold;">蓝色方块是磁铁道具，按空格键使用</span></li>
-          <li>60秒后得分最高者获胜</li>
-        </ul>
+        <div v-if="gameModeType === 'classic'">
+          <ul>
+            <li>20×20 的像素块场地</li>
+            <li>控制你的彩色像素块移动</li>
+            <li>收集金色像素块获得分数</li>
+            <li>灰色方块是墙壁，无法通过</li>
+            <li><span style="color: #FF0000; font-weight: bold;">红色方块是陷阱，触碰后禁锢5秒</span></li>
+            <li><span style="color: #4169E1; font-weight: bold;">蓝色方块是磁铁道具，按空格键使用</span></li>
+            <li>60秒后得分最高者获胜</li>
+          </ul>
+        </div>
+        <div v-else>
+          <ul>
+            <li>随机分配追逐者和生存者（比例1:2）</li>
+            <li>追逐者：前3秒无法移动，需在1分钟内抓到所有生存者</li>
+            <li>生存者：生存1分钟且收集至少8枚金币</li>
+            <li><span style="color: #00BFFF; font-weight: bold;">天蓝色方块：生存者可通过，追逐者触碰被禁锢3秒</span></li>
+            <li>灰色方块是墙壁，无法通过</li>
+            <li><span style="color: #FF0000; font-weight: bold;">红色方块是陷阱，触碰后禁锢5秒</span></li>
+          </ul>
+        </div>
       </div>
     </div>
     
@@ -140,6 +183,9 @@
         <div class="player-info">
           <span class="label">你：</span>
           <span class="player-name" :style="{ color: myColor }">{{ playerName }}</span>
+          <span v-if="isChaseMode && myPlayerInfo && myPlayerInfo.role" class="role-badge" :class="myPlayerInfo.role">
+            {{ myPlayerInfo.role === 'chaser' ? '追逐者' : '生存者' }}
+          </span>
         </div>
         
         <div v-if="gameState.game_started && !gameState.game_ended" class="timer">
@@ -150,6 +196,13 @@
       
       <div v-if="!gameState.game_started" class="waiting-room">
         <h2>等待游戏开始...</h2>
+        
+        <div v-if="isChaseMode" class="mode-info">
+          <div class="chase-mode-info">
+            <span class="mode-badge chase">追逐模式</span>
+            <p class="mode-hint">游戏将随机分配追逐者和生存者（比例1:2）</p>
+          </div>
+        </div>
         
         <div v-if="qrCodeData" class="qr-section">
           <h3>扫描二维码加入房间</h3>
@@ -173,15 +226,32 @@
       
       <div v-else-if="gameState.game_ended" class="game-over">
         <h2>游戏结束！</h2>
+        
+        <div v-if="isChaseMode && gameState.winner" class="winner-announcement">
+          <div class="winner-badge" :class="gameState.winner">
+            {{ gameState.winner === 'chaser' ? '追逐者获胜！' : '生存者获胜！' }}
+          </div>
+        </div>
+        
         <div class="results">
           <h3>最终得分：</h3>
           <div class="result-item" v-for="(player, index) in sortedPlayers" :key="index">
             <span class="rank">#{{ index + 1 }}</span>
             <div class="player-color" :style="{ backgroundColor: player.color }"></div>
             <span class="player-name">{{ player.name }}</span>
+            <span v-if="isChaseMode && player.role" class="role-badge-small" :class="player.role">
+              {{ player.role === 'chaser' ? '追' : '生' }}
+            </span>
             <span class="score">{{ player.score }} 分</span>
+            <span v-if="isChaseMode && player.caught" class="caught-badge">已被抓</span>
           </div>
         </div>
+        
+        <div v-if="isChaseMode" class="chase-summary">
+          <p>追逐者需要在1分钟内抓到所有生存者</p>
+          <p>生存者需要生存1分钟且收集至少8枚金币</p>
+        </div>
+        
         <div class="actions">
           <button @click="handleRestartGame" class="btn btn-primary btn-large">
             继续游戏
@@ -199,10 +269,35 @@
             <div class="score-item" v-for="(player, sid) in gameState.players" :key="sid">
               <div class="player-color" :style="{ backgroundColor: player.color }"></div>
               <span class="player-name">{{ player.name }}</span>
+              <span v-if="isChaseMode && player.role" class="role-badge-small" :class="player.role">
+                {{ player.role === 'chaser' ? '追' : '生' }}
+              </span>
               <span class="score">{{ player.score }}</span>
               <span v-if="player.is_stuck" class="status-icon stuck">🔒</span>
+              <span v-else-if="isChaseMode && player.is_frozen" class="status-icon frozen">⏳</span>
+              <span v-else-if="isChaseMode && player.caught" class="status-icon caught">💀</span>
               <span v-else-if="player.magnet_active" class="status-icon magnet-active">🧲</span>
               <span v-else-if="player.has_magnet" class="status-icon has-magnet">📦</span>
+            </div>
+            
+            <div v-if="isChaseMode" class="chase-info-panel">
+              <h4>追逐模式</h4>
+              <div class="chase-stats">
+                <div class="stat-row">
+                  <span class="stat-label">追逐者：</span>
+                  <span class="stat-value">{{ chaserCount }}人</span>
+                </div>
+                <div class="stat-row">
+                  <span class="stat-label">生存者：</span>
+                  <span class="stat-value">{{ survivorCount }}人 ({{ survivingCount }}存活)</span>
+                </div>
+                <div v-if="myPlayerInfo && myPlayerInfo.role === 'survivor'" class="stat-row">
+                  <span class="stat-label">目标金币：</span>
+                  <span class="stat-value" :class="{ 'goal-met': myPlayerInfo.score >= 8 }">
+                    {{ myPlayerInfo.score }}/8
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
           
@@ -217,6 +312,8 @@
                 <div v-if="isCoin(x - 1, y - 1)" class="coin"></div>
                 <div v-else-if="isMagnetItem(x - 1, y - 1)" class="magnet-item"></div>
                 <div v-else-if="getPlayerStuck(x - 1, y - 1)" class="stuck-indicator">🔒</div>
+                <div v-else-if="getPlayerFrozen(x - 1, y - 1)" class="frozen-indicator">⏳</div>
+                <div v-else-if="getPlayerCaught(x - 1, y - 1)" class="caught-indicator">💀</div>
                 <div v-else-if="getPlayerMagnetActive(x - 1, y - 1)" class="magnet-indicator">🧲</div>
               </div>
             </template>
@@ -282,6 +379,12 @@
               <div v-if="myPlayerInfo && myPlayerInfo.is_stuck" class="stuck-status">
                 <span class="stuck-text">🔒 被禁锢中 ({{ Math.ceil(myPlayerInfo.stuck_remaining) }}秒)</span>
               </div>
+              <div v-if="isChaseMode && myPlayerInfo && myPlayerInfo.is_frozen" class="frozen-status">
+                <span class="frozen-text">⏳ 冻结中 ({{ Math.ceil(myPlayerInfo.frozen_remaining) }}秒)</span>
+              </div>
+              <div v-if="isChaseMode && myPlayerInfo && myPlayerInfo.caught" class="caught-status">
+                <span class="caught-text">💀 已被抓住</span>
+              </div>
             </div>
           </div>
         </div>
@@ -312,26 +415,48 @@ const qrCodeData = ref('')
 const showCreateOptions = ref(false)
 
 const gameMode = ref('online')
+const gameModeType = ref('classic')
 const gridSize = ref(20)
 const wallRatio = ref(0.2)
 const trapRatio = ref(0.05)
+const blueBlockRatio = ref(0.03)
 const gameDuration = ref(60)
 
 const gameState = reactive({
   players: {},
   walls: [],
   traps: [],
+  blue_blocks: [],
   coins: [],
   magnet_item: null,
   magnet_spawn_count: 0,
   game_started: false,
   game_ended: false,
+  winner: null,
+  game_mode_type: 'classic',
   grid_size: 20,
   wall_ratio: 0.2,
   trap_ratio: 0.05,
+  blue_block_ratio: 0.03,
   start_time: null,
   game_duration: 60,
   config: {}
+})
+
+const isChaseMode = computed(() => {
+  return gameState.game_mode_type === 'chase' || gameState.config?.game_mode_type === 'chase'
+})
+
+const chaserCount = computed(() => {
+  return Object.values(gameState.players).filter(p => p.role === 'chaser').length
+})
+
+const survivorCount = computed(() => {
+  return Object.values(gameState.players).filter(p => p.role === 'survivor').length
+})
+
+const survivingCount = computed(() => {
+  return Object.values(gameState.players).filter(p => p.role === 'survivor' && !p.caught).length
 })
 
 const sortedPlayers = computed(() => {
@@ -369,9 +494,11 @@ const setupSocket = (isSecondPlayer = false) => {
       }
       if (data.config) {
         gameMode.value = data.config.game_mode || 'online'
+        gameModeType.value = data.config.game_mode_type || 'classic'
         gridSize.value = data.config.grid_size || 20
         wallRatio.value = data.config.wall_ratio || 0.2
         trapRatio.value = data.config.trap_ratio || 0.05
+        blueBlockRatio.value = data.config.blue_block_ratio || 0.03
         gameDuration.value = data.config.game_duration || 60
       }
       joinCurrentRoom()
@@ -471,14 +598,18 @@ const updateGameState = (state) => {
   gameState.players = { ...state.players }
   gameState.walls = [...state.walls]
   gameState.traps = [...(state.traps || [])]
+  gameState.blue_blocks = [...(state.blue_blocks || [])]
   gameState.coins = [...state.coins]
   gameState.magnet_item = state.magnet_item || null
   gameState.magnet_spawn_count = state.magnet_spawn_count || 0
   gameState.game_started = state.game_started
   gameState.game_ended = state.game_ended
+  gameState.winner = state.winner || null
+  gameState.game_mode_type = state.game_mode_type || 'classic'
   gameState.grid_size = state.grid_size
   gameState.wall_ratio = state.wall_ratio || 0.2
   gameState.trap_ratio = state.trap_ratio || 0.05
+  gameState.blue_block_ratio = state.blue_block_ratio || 0.03
   gameState.start_time = state.start_time
   gameState.game_duration = state.game_duration
   gameState.config = state.config || {}
@@ -526,22 +657,28 @@ const resetGame = () => {
   stopTimer()
   
   gameMode.value = 'online'
+  gameModeType.value = 'classic'
   gridSize.value = 20
   wallRatio.value = 0.2
   trapRatio.value = 0.05
+  blueBlockRatio.value = 0.03
   gameDuration.value = 60
   
   gameState.players = {}
   gameState.walls = []
   gameState.traps = []
+  gameState.blue_blocks = []
   gameState.coins = []
   gameState.magnet_item = null
   gameState.magnet_spawn_count = 0
   gameState.game_started = false
   gameState.game_ended = false
+  gameState.winner = null
+  gameState.game_mode_type = 'classic'
   gameState.grid_size = 20
   gameState.wall_ratio = 0.2
   gameState.trap_ratio = 0.05
+  gameState.blue_block_ratio = 0.03
   gameState.game_duration = 60
   gameState.config = {}
 }
@@ -559,9 +696,11 @@ const handleCreateRoom = () => {
   
   socket.value.emit('create_room', {
     game_mode: gameMode.value,
+    game_mode_type: gameModeType.value,
     grid_size: gridSize.value,
     wall_ratio: wallRatio.value,
     trap_ratio: trapRatio.value,
+    blue_block_ratio: blueBlockRatio.value,
     game_duration: gameDuration.value
   })
 }
@@ -625,6 +764,10 @@ const isTrap = (x, y) => {
   return gameState.traps.some(t => t[0] === x && t[1] === y)
 }
 
+const isBlueBlock = (x, y) => {
+  return gameState.blue_blocks.some(b => b[0] === x && b[1] === y)
+}
+
 const isCoin = (x, y) => {
   return gameState.coins.some(c => c[0] === x && c[1] === y)
 }
@@ -643,6 +786,24 @@ const getPlayerStuck = (x, y) => {
   return false
 }
 
+const getPlayerFrozen = (x, y) => {
+  for (const [sid, player] of Object.entries(gameState.players)) {
+    if (player.x === x && player.y === y && player.is_frozen) {
+      return true
+    }
+  }
+  return false
+}
+
+const getPlayerCaught = (x, y) => {
+  for (const [sid, player] of Object.entries(gameState.players)) {
+    if (player.x === x && player.y === y && player.caught) {
+      return true
+    }
+  }
+  return false
+}
+
 const getPlayerMagnetActive = (x, y) => {
   for (const [sid, player] of Object.entries(gameState.players)) {
     if (player.x === x && player.y === y && player.magnet_active) {
@@ -655,8 +816,14 @@ const getPlayerMagnetActive = (x, y) => {
 const getCellColor = (x, y) => {
   for (const [sid, player] of Object.entries(gameState.players)) {
     if (player.x === x && player.y === y) {
+      if (player.caught) {
+        return '#444444'
+      }
       if (player.is_stuck) {
         return '#888888'
+      }
+      if (player.is_frozen) {
+        return '#AAAAAA'
       }
       return player.color
     }
@@ -668,6 +835,10 @@ const getCellColor = (x, y) => {
   
   if (isTrap(x, y)) {
     return '#FF0000'
+  }
+  
+  if (isBlueBlock(x, y)) {
+    return '#00BFFF'
   }
   
   return '#FFFFFF'
@@ -980,7 +1151,7 @@ body {
 }
 
 .game-room {
-  max-width: 900px;
+  max-width: 1100px;
   margin: 0 auto;
   background: white;
   padding: 20px;
@@ -1016,6 +1187,42 @@ body {
   font-size: 18px;
 }
 
+.role-badge {
+  padding: 4px 12px;
+  border-radius: 20px;
+  font-size: 14px;
+  font-weight: bold;
+  margin-left: 8px;
+}
+
+.role-badge.chaser {
+  background: #FF4444;
+  color: white;
+}
+
+.role-badge.survivor {
+  background: #44AA44;
+  color: white;
+}
+
+.role-badge-small {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: bold;
+  margin-right: 4px;
+}
+
+.role-badge-small.chaser {
+  background: #FF4444;
+  color: white;
+}
+
+.role-badge-small.survivor {
+  background: #44AA44;
+  color: white;
+}
+
 .timer .value {
   color: #FFD700;
   font-size: 24px;
@@ -1028,8 +1235,109 @@ body {
 
 .waiting-room h2, .game-over h2 {
   color: #333;
-  margin-bottom: 30px;
+  margin-bottom: 20px;
   font-size: 2em;
+}
+
+.mode-info {
+  margin-bottom: 20px;
+}
+
+.chase-mode-info {
+  background: linear-gradient(135deg, #FF6B6B 0%, #4ECDC4 100%);
+  padding: 15px 25px;
+  border-radius: 12px;
+  display: inline-block;
+}
+
+.mode-badge {
+  padding: 8px 20px;
+  border-radius: 25px;
+  font-size: 18px;
+  font-weight: bold;
+  color: white;
+}
+
+.mode-badge.chase {
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.mode-hint {
+  color: rgba(255, 255, 255, 0.9);
+  margin-top: 8px;
+  font-size: 14px;
+}
+
+.winner-announcement {
+  margin-bottom: 30px;
+}
+
+.winner-badge {
+  padding: 20px 50px;
+  border-radius: 50px;
+  font-size: 28px;
+  font-weight: bold;
+  color: white;
+  display: inline-block;
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.winner-badge.chaser {
+  background: linear-gradient(135deg, #FF4444 0%, #CC0000 100%);
+}
+
+.winner-badge.survivor {
+  background: linear-gradient(135deg, #44AA44 0%, #228822 100%);
+}
+
+.caught-badge {
+  background: #FF4444;
+  color: white;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: bold;
+}
+
+.chase-summary {
+  background: #f8f9fa;
+  padding: 15px;
+  border-radius: 8px;
+  margin-bottom: 20px;
+  color: #666;
+  font-size: 14px;
+}
+
+.qr-section {
+  margin-bottom: 30px;
+  padding: 20px;
+  background: #f8f9fa;
+  border-radius: 12px;
+}
+
+.qr-section h3 {
+  color: #555;
+  margin-bottom: 15px;
+}
+
+.qr-container {
+  display: inline-block;
+  padding: 15px;
+  background: white;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.qr-image {
+  width: 150px;
+  height: 150px;
+  display: block;
+}
+
+.qr-hint {
+  margin-top: 10px;
+  color: #777;
+  font-size: 14px;
 }
 
 .players-list {
@@ -1083,7 +1391,7 @@ body {
   background: #f8f9fa;
   border-radius: 8px;
   margin: 10px auto;
-  max-width: 350px;
+  max-width: 400px;
 }
 
 .result-item .rank {
@@ -1117,7 +1425,7 @@ body {
   background: #f8f9fa;
   padding: 20px;
   border-radius: 12px;
-  min-width: 180px;
+  min-width: 200px;
 }
 
 .scoreboard h3 {
@@ -1129,11 +1437,12 @@ body {
 .score-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 8px 12px;
   background: white;
   border-radius: 8px;
   margin-bottom: 8px;
+  flex-wrap: wrap;
 }
 
 .score-item .score {
@@ -1152,8 +1461,55 @@ body {
   animation: blink 0.5s infinite;
 }
 
+.status-icon.frozen {
+  animation: blink 0.5s infinite;
+}
+
+.status-icon.caught {
+  opacity: 0.5;
+}
+
 .status-icon.magnet-active {
   animation: pulse 0.5s infinite;
+}
+
+.chase-info-panel {
+  margin-top: 20px;
+  padding-top: 15px;
+  border-top: 1px solid #ddd;
+}
+
+.chase-info-panel h4 {
+  color: #555;
+  margin-bottom: 10px;
+  text-align: center;
+  font-size: 14px;
+}
+
+.chase-stats {
+  background: white;
+  padding: 10px;
+  border-radius: 8px;
+}
+
+.stat-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 0;
+  font-size: 13px;
+}
+
+.stat-label {
+  color: #666;
+}
+
+.stat-value {
+  color: #333;
+  font-weight: bold;
+}
+
+.stat-value.goal-met {
+  color: #28a745;
 }
 
 .game-board {
@@ -1199,7 +1555,7 @@ body {
   transform: translate(-50%, -50%);
 }
 
-.stuck-indicator, .magnet-indicator {
+.stuck-indicator, .magnet-indicator, .frozen-indicator, .caught-indicator {
   font-size: 12px;
   position: absolute;
   top: 50%;
@@ -1283,7 +1639,7 @@ body {
   text-align: center;
 }
 
-.magnet-status, .stuck-status {
+.magnet-status, .stuck-status, .frozen-status, .caught-status {
   margin-top: 10px;
   padding: 8px;
   border-radius: 6px;
@@ -1308,6 +1664,17 @@ body {
   color: #dc3545;
   font-weight: bold;
   animation: blink 0.5s infinite;
+}
+
+.frozen-text {
+  color: #fd7e14;
+  font-weight: bold;
+  animation: blink 0.5s infinite;
+}
+
+.caught-text {
+  color: #666;
+  font-weight: bold;
 }
 
 .toggle-options {
@@ -1341,6 +1708,7 @@ body {
   display: flex;
   gap: 20px;
   margin-top: 8px;
+  flex-wrap: wrap;
 }
 
 .radio-label {
@@ -1371,38 +1739,6 @@ body {
 .select-input:focus {
   outline: none;
   border-color: #667eea;
-}
-
-.qr-section {
-  margin-bottom: 30px;
-  padding: 20px;
-  background: #f8f9fa;
-  border-radius: 12px;
-}
-
-.qr-section h3 {
-  color: #555;
-  margin-bottom: 15px;
-}
-
-.qr-container {
-  display: inline-block;
-  padding: 15px;
-  background: white;
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-}
-
-.qr-image {
-  width: 150px;
-  height: 150px;
-  display: block;
-}
-
-.qr-hint {
-  margin-top: 10px;
-  color: #777;
-  font-size: 14px;
 }
 
 .local-controls {
