@@ -62,8 +62,7 @@ class Game:
         self.blue_block_ratio = self.config.get('blue_block_ratio', 0.03)
         self.color_index = 0
         self.initialize_walls()
-        if self.game_mode_type != GAME_MODE_CHASE:
-            self.initialize_traps()
+        self.initialize_traps()
         if self.game_mode_type == GAME_MODE_CHASE:
             self.initialize_blue_blocks()
 
@@ -536,8 +535,7 @@ class Game:
         self.blue_block_ratio = self.config.get('blue_block_ratio', 0.03)
         self.color_index = 0
         self.initialize_walls()
-        if self.game_mode_type != GAME_MODE_CHASE:
-            self.initialize_traps()
+        self.initialize_traps()
         if self.game_mode_type == GAME_MODE_CHASE:
             self.initialize_blue_blocks()
 
