@@ -62,7 +62,8 @@ class Game:
         self.blue_block_ratio = self.config.get('blue_block_ratio', 0.03)
         self.color_index = 0
         self.initialize_walls()
-        self.initialize_traps()
+        if self.game_mode_type != GAME_MODE_CHASE:
+            self.initialize_traps()
         if self.game_mode_type == GAME_MODE_CHASE:
             self.initialize_blue_blocks()
 
@@ -535,7 +536,8 @@ class Game:
         self.blue_block_ratio = self.config.get('blue_block_ratio', 0.03)
         self.color_index = 0
         self.initialize_walls()
-        self.initialize_traps()
+        if self.game_mode_type != GAME_MODE_CHASE:
+            self.initialize_traps()
         if self.game_mode_type == GAME_MODE_CHASE:
             self.initialize_blue_blocks()
 
@@ -717,6 +719,10 @@ def game_timer(room_id):
             break
     
     if room_id in ROOMS and not game.game_ended:
+        if game.game_mode_type == GAME_MODE_CHASE:
+            winner = game.check_chase_win_conditions()
+            if winner:
+                game.winner = winner
         game.game_ended = True
         socketio.emit('game_ended', game.get_game_state(), room=room_id)
 
